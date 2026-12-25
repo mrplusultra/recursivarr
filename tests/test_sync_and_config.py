@@ -667,6 +667,23 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     assert applied["flattened"] is True
     assert (ted_dir / "Season 04" / "ep.mkv").is_file()
 
+    # Multiple editions/qualities of the SAME movie in one folder are allowed (count == 1)
+    from app.sync import _count_distinct_movie_files
+    bb_dir = movies / "action" / "Bad Boys" / "Bad Boys for Life (2020)"
+    bb_dir.mkdir(parents=True)
+    (bb_dir / "Bad Boys for Life (2020) 2160p Remux DV.mkv").write_text("x", encoding="utf-8")
+    (bb_dir / "Bad Boys for Life (2020) 1080p BluRay Extended.mkv").write_text("x", encoding="utf-8")
+    assert _count_distinct_movie_files(str(bb_dir), inst_radarr) == 1
+
+    # Nested movie extras subfolder (Featureettes/BD Menu's) rolls up to parent movie folder
+    kuroko_extra = movies / "anime" / "Kuroko's Basketball - Last Game [2017]" / "Featureettes" / "BD Menu's" / "menu.mkv"
+    kuroko_extra.parent.mkdir(parents=True)
+    kuroko_extra.write_text("x", encoding="utf-8")
+    radarr_scan = scan_library(str(movies / "anime"), "radarr")
+    radarr_media = [m for ms in radarr_scan.media_folders.values() for m in ms]
+    assert len(radarr_media) == 1
+    assert radarr_media[0].endswith("/Kuroko's Basketball - Last Game [2017]")
+
 
 
 

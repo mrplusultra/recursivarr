@@ -237,14 +237,25 @@ def _inspect_media_files(local_media_dir: str, instance: InstanceConfig) -> dict
     }
 
 
+_EDITION_NOISE_RE = re.compile(
+    r"\b(?:extended|unrated|theatrical|director'?s?\s*cut|final\s*cut|ultimate\s*edition|"
+    r"special\s*edition|collector'?s?\s*edition|imax|open\s*matte|remastered|restored|"
+    r"criterion|uncut|hybrid|repack|proper|multi|dual\s*audio|dubbed|subbed|3d|h?sbs|ou|"
+    r"4k|uhd|hdr10\+?|dv|dovi|dolby\s*vision|atmos|truehd|dts[\s-]*hd|ma|ddp\d[\d.]*|"
+    r"x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|remux)\b.*",
+    re.IGNORECASE,
+)
+
+
 def _count_distinct_movie_files(local_media_dir: str, instance: InstanceConfig) -> int:
-    """Count distinct non-sample, non-stacked video files directly inside a movie folder."""
+    """Count genuinely different movies directly inside a folder (allowing multiple versions/editions of the same movie)."""
     from app.scanner import is_sample_file
 
     media_path = Path(local_media_dir)
     if not media_path.is_dir():
         return 0
-    stems: set[str] = set()
+    folder_title, folder_year = _parse_folder_title_year(media_path.name)
+    distinct_keys: set[tuple[str, int | None]] = set()
     try:
         for child in media_path.iterdir():
             if not child.is_file():
@@ -253,11 +264,23 @@ def _count_distinct_movie_files(local_media_dir: str, instance: InstanceConfig) 
                 continue
             if instance.ignore_samples and is_sample_file(child.name):
                 continue
-            stem = STACKED_PART_RE.sub("", child.stem).strip().lower()
-            stems.add(stem)
+            raw_stem = STACKED_PART_RE.sub("", child.stem).strip()
+            base_stem = _EDITION_NOISE_RE.sub("", raw_stem).strip()
+            file_title, file_year = _parse_folder_title_year(base_stem)
+            # If the file title matches the folder's movie title (with compatible or omitted year),
+            # treat multiple qualities/editions (e.g. 4K Remux + 1080p, Theatrical + Unrated) as ONE movie.
+            if (
+                folder_title
+                and file_title
+                and (file_title == folder_title or file_title.startswith(folder_title + " "))
+                and _year_compatible(folder_year, file_year)
+            ):
+                distinct_keys.add((folder_title, folder_year))
+            else:
+                distinct_keys.add((file_title or raw_stem.lower(), file_year))
     except OSError:
         return 0
-    return len(stems)
+    return len(distinct_keys)
 
 
 def _clean_lookup_term(folder_name: str) -> str:

@@ -13,6 +13,12 @@ MOVIE_SUBFOLDERS: frozenset[str] = frozenset(
         "extras",
         "extra",
         "featurettes",
+        "featureettes",
+        "bonus",
+        "bonus features",
+        "bd menus",
+        "bd menu's",
+        "menus",
         "trailers",
         "behind the scenes",
         "deleted scenes",
@@ -109,6 +115,13 @@ def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> 
             curr_norm = re.sub(r"[^a-z0-9]+", " ", current.name.lower()).strip()
             if len(parent_norm) >= 3 and parent_norm in curr_norm:
                 current = current.parent
+
+    if arr_type == "radarr":
+        probe = current
+        while probe != base_dir and probe.parent != probe:
+            if is_movie_subfolder(probe.name):
+                current = probe.parent
+            probe = probe.parent
 
     while current != base_dir and is_sub(current.name):
         current = current.parent
