@@ -160,6 +160,15 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .table-scroll {
+      max-height: 62vh; overflow-y: auto; overflow-x: auto;
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    .table-scroll thead th {
+      position: sticky; top: 0; z-index: 2;
+      background: var(--panel-2);
+      box-shadow: inset 0 -1px 0 var(--border);
+    }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
     th {
       font-size: 11px; text-transform: uppercase; letter-spacing: 0.45px;
@@ -1066,7 +1075,7 @@ UI_HTML = """<!DOCTYPE html>
               ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
             </div>
             ${(r.errors || []).length ? `<div class="notice err">${r.errors.map(esc).join('<br/>')}</div>` : ''}
-            ${filtered.length ? `<table>
+            ${filtered.length ? `<div class="table-scroll"><table>
               <thead><tr>
                 <th style="width:30px;"></th>
                 <th>Matched Title</th>
@@ -1110,7 +1119,7 @@ UI_HTML = """<!DOCTYPE html>
                   </tr>`;
                 }).join('')}
               </tbody>
-            </table>` : '<div class="empty">No items match your current filter.</div>'}
+            </table></div>` : '<div class="empty">No items match your current filter.</div>'}
           </div>
         </div>`;
       }
@@ -1141,7 +1150,7 @@ UI_HTML = """<!DOCTYPE html>
           </div>
           <div class="arr-section">
             <h4>${itemLabel} Library (Tracked in Place)</h4>
-            <table>
+            <div class="table-scroll"><table>
               <thead><tr><th>Title</th><th>Path on Disk</th><th>Tags</th><th>Root Folder</th><th>State</th></tr></thead>
               <tbody>
                 ${(r.items || []).map(it => `<tr>
@@ -1152,7 +1161,7 @@ UI_HTML = """<!DOCTYPE html>
                   <td>${statusPill(it.status)}</td>
                 </tr>`).join('')}
               </tbody>
-            </table>
+            </table></div>
           </div>
         </div>
       `).join('');
@@ -2154,7 +2163,7 @@ UI_HTML = """<!DOCTYPE html>
       if (!el) return;
       const logs = status.activity_log || [];
       if (!logs.length) { el.innerHTML = '<div class="empty">No scan events yet.</div>'; return; }
-      el.innerHTML = `<table>
+      el.innerHTML = `<div class="table-scroll" style="max-height:320px;"><table>
         <thead><tr><th style="width:120px;">Time</th><th style="width:80px;">Status</th><th>Event</th></tr></thead>
         <tbody>
           ${logs.map(l => `<tr>
@@ -2163,7 +2172,7 @@ UI_HTML = """<!DOCTYPE html>
             <td style="font-size:12px;">${esc(l.message)}</td>
           </tr>`).join('')}
         </tbody>
-      </table>`;
+      </table></div>`;
     }
 
     function startPolling() {
