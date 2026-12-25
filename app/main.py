@@ -318,27 +318,45 @@ class ScannerRunner:
         if not url or not api_key:
             raise ValueError("URL and API key are required")
 
+        existing_by_scan: dict[str, PathMapping] = (
+            {pm.scan_path.rstrip("/"): pm for pm in existing.paths} if existing is not None else {}
+        )
         raw_paths = data.get("paths") or []
         mappings: list[PathMapping] = []
         if isinstance(raw_paths, list) and raw_paths:
             for entry in raw_paths:
                 if isinstance(entry, str) and entry.strip():
-                    mappings.append(PathMapping(scan_path=entry.strip(), arr_path=entry.strip()))
+                    sp = entry.strip()
+                    prev = existing_by_scan.get(sp.rstrip("/"))
+                    mappings.append(
+                        PathMapping(
+                            scan_path=sp,
+                            arr_path=prev.arr_path if prev else sp,
+                            library=prev.library if prev else "",
+                            root_folder=prev.root_folder if prev else "",
+                            quality_profile=prev.quality_profile if prev else None,
+                            tags=prev.tags if prev else (),
+                        )
+                    )
                 elif isinstance(entry, dict) and str(entry.get("scan_path", "")).strip():
                     sp = str(entry["scan_path"]).strip()
+                    prev = existing_by_scan.get(sp.rstrip("/"))
                     ap = str(entry.get("arr_path") or sp).strip()
-                    lib = str(entry.get("library", "")).strip()
-                    rf = str(entry.get("root_folder", "")).strip()
+                    lib = str(entry.get("library", "")).strip() or (prev.library if prev and "library" not in entry else "")
+                    rf = str(entry.get("root_folder", "")).strip() or (prev.root_folder if prev and "root_folder" not in entry else "")
                     qp_raw = entry.get("quality_profile")
-                    qp: str | int | None = None
+                    qp: str | int | None = prev.quality_profile if (prev and "quality_profile" not in entry) else None
                     if qp_raw not in (None, ""):
                         s_qp = str(qp_raw).strip()
                         qp = int(s_qp) if s_qp.isdigit() else s_qp
-                    raw_t = entry.get("tags") or ()
-                    if isinstance(raw_t, str):
-                        p_tags = tuple(t.strip() for t in raw_t.split(",") if t.strip())
+                    if "tags" not in entry and prev:
+                        p_tags = prev.tags
                     else:
-                        p_tags = tuple(str(t).strip() for t in raw_t if str(t).strip())
+                        raw_t = entry.get("tags") or ()
+                        if isinstance(raw_t, str):
+                            p_tags = tuple(t.strip() for t in raw_t.split(",") if t.strip())
+                        else:
+                            p_tags = tuple(str(t).strip() for t in raw_t if str(t).strip())
                     mappings.append(
                         PathMapping(
                             scan_path=sp,

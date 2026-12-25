@@ -459,6 +459,7 @@ UI_HTML = """<!DOCTYPE html>
         </div>
         <div class="panel-body">
           <div id="lib-feedback"></div>
+          <div id="lib-path-warning"></div>
           <div class="form-grid">
             <div class="field">
               <label>Library Name</label>
@@ -471,13 +472,13 @@ UI_HTML = """<!DOCTYPE html>
             <div class="field">
               <label>Scan Path</label>
               <div class="input-row">
-                <input id="lib-scan-path" type="text" list="mounted-paths-list" placeholder="/movies/animation/anime" />
+                <input id="lib-scan-path" type="text" list="mounted-paths-list" placeholder="/movies/animation/anime" oninput="checkLibPathWarning()" />
                 <button type="button" class="sm" onclick="openFolderBrowser('lib-scan-path')">Browse...</button>
               </div>
             </div>
             <div class="field">
               <label>Arr Root Folder (optional)</label>
-              <input id="lib-root-folder" type="text" list="mounted-roots-list" placeholder="e.g. /movies (keeps single top-level root)" />
+              <input id="lib-root-folder" type="text" list="mounted-roots-list" placeholder="e.g. /movies (keeps single top-level root)" oninput="checkLibPathWarning()" />
             </div>
             <div class="field">
               <label>Quality Profile Override (optional)</label>
@@ -1086,11 +1087,20 @@ UI_HTML = """<!DOCTYPE html>
       libsEl.innerHTML = `<table>
         <thead><tr><th>Library</th><th>App</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
         <tbody>
-          ${libRows.map(({inst, p}) => `<tr>
+          ${libRows.map(({inst, p}) => {
+            const effRoot = p.root_folder || p.arr_path || '';
+            const warn = getLibraryPathWarning(p.scan_path, effRoot);
+            return `<tr>
             <td><strong>${esc(p.library || inst.name)}</strong></td>
             <td>${inst.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'} ${esc(inst.name)}</td>
             <td class="mono">${esc(p.scan_path)}</td>
-            <td class="mono">${esc(p.root_folder || p.arr_path)}</td>
+            <td class="mono">
+              ${esc(effRoot)}
+              ${warn ? `<div style="margin-top:4px;font-family:inherit;font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="pill ${warn.level === 'err' ? 'red' : 'amber'}">${esc(warn.msg)}</span>
+                <button class="sm" onclick='quickFixLibraryRoot(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))}, ${esc(JSON.stringify(warn.fix))})'>Fix &rarr; ${esc(warn.fix)}</button>
+              </div>` : ''}
+            </td>
             <td style="font-size:12px;">
               ${p.quality_profile ? `<span class="chip">${esc(p.quality_profile)}</span> ` : ''}
               ${(p.tags || []).length ? renderTags(p.tags) : ''}
@@ -1099,7 +1109,8 @@ UI_HTML = """<!DOCTYPE html>
               <button class="sm" onclick='editLibrary(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))})'>Edit</button>
               ${(inst.paths || []).length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}
             </td>
-          </tr>`).join('')}
+          </tr>`;
+          }).join('')}
         </tbody>
       </table>`;
       el.innerHTML = `<table>
@@ -1268,6 +1279,62 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
+    function getTopLevelRoot(p) {
+      const segs = String(p || '').trim().split('/').filter(Boolean);
+      return segs.length ? '/' + segs[0] : '';
+    }
+
+    function getLibraryPathWarning(scanPath, rootFolder) {
+      const sp = String(scanPath || '').trim().replace(/\/+$/, '');
+      const rf = String(rootFolder || '').trim().replace(/\/+$/, '');
+      if (!sp || !rf) return null;
+      const top = getTopLevelRoot(sp);
+      if (sp !== rf && !sp.startsWith(rf + '/')) {
+        return { level: 'err', msg: `Root ${rf} does not contain ${sp}`, fix: top };
+      }
+      if (top && rf !== top && rf.split('/').filter(Boolean).length > 1) {
+        return { level: 'warn', msg: `Nested root (prefer ${top})`, fix: top };
+      }
+      return null;
+    }
+
+    function checkLibPathWarning() {
+      const el = document.getElementById('lib-path-warning');
+      if (!el) return;
+      const sp = document.getElementById('lib-scan-path').value.trim();
+      const rf = document.getElementById('lib-root-folder').value.trim();
+      const warn = getLibraryPathWarning(sp, rf);
+      if (!warn) { el.innerHTML = ''; return; }
+      el.innerHTML = `<div class="notice ${warn.level === 'err' ? 'err' : ''}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span><strong>Path check:</strong> ${esc(warn.msg)}. Radarr/Sonarr expect the top-level root (e.g. <code>${esc(warn.fix)}</code>).</span>
+        <button type="button" class="sm" onclick="document.getElementById('lib-root-folder').value='${esc(warn.fix)}';checkLibPathWarning();">Use ${esc(warn.fix)}</button>
+      </div>`;
+    }
+
+    async function quickFixLibraryRoot(instName, p, fixedRoot) {
+      const fb = document.getElementById('lib-feedback');
+      const resp = await fetch('/api/libraries', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: instName,
+          library: p.library || '',
+          scan_path: p.scan_path,
+          arr_path: p.arr_path || p.scan_path,
+          root_folder: fixedRoot,
+          quality_profile: p.quality_profile || '',
+          tags: (p.tags || []).join(', '),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'Fix failed')}</div>`;
+      } else {
+        fb.innerHTML = `<div class="notice ok">Updated <strong>${esc(p.library || p.scan_path)}</strong> Root Folder &rarr; <code>${esc(fixedRoot)}</code> and started a Dry Run.</div>`;
+        startPolling();
+      }
+    }
+
     function editLibrary(instName, p) {
       document.getElementById('lib-name').value = p.library || '';
       document.getElementById('lib-instance').value = instName;
@@ -1275,6 +1342,7 @@ UI_HTML = """<!DOCTYPE html>
       document.getElementById('lib-root-folder').value = p.root_folder || '';
       document.getElementById('lib-profile').value = p.quality_profile || '';
       document.getElementById('lib-tags').value = (p.tags || []).join(', ');
+      checkLibPathWarning();
       document.getElementById('lib-feedback').innerHTML = `<div class="notice">Editing library <strong>${esc(p.library || p.scan_path)}</strong>. Update fields (e.g. Arr Root Folder) and click <strong>Add Library Path &amp; Dry Run</strong> to save.</div>`;
       document.getElementById('lib-name').focus();
     }
