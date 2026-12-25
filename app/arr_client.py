@@ -200,3 +200,51 @@ class ArrClient:
             params={"deleteFiles": "false", "addImportListExclusion": "false"},
         )
 
+    def get_rename_preview(self, media_id: int) -> list[dict[str, Any]]:
+        """Preview native Radarr/Sonarr file renames using the user's configured Arr naming rules."""
+        param_key = "movieId" if self.arr_type == "radarr" else "seriesId"
+        return self._request("GET", "rename", params={param_key: media_id}) or []
+
+    def run_rename_files(self, media_id: int, file_ids: list[int]) -> dict[str, Any]:
+        """Trigger native Radarr/Sonarr RenameFiles command for the given file IDs."""
+        id_key = "movieId" if self.arr_type == "radarr" else "seriesId"
+        return self._request(
+            "POST",
+            "command",
+            json_body={
+                "name": "RenameFiles",
+                id_key: media_id,
+                "files": file_ids,
+            },
+        )
+
+    def get_episodes(self, series_id: int) -> list[dict[str, Any]]:
+        """List all episodes for a Sonarr series (for Manual Episode Mapping)."""
+        return self._request("GET", "episode", params={"seriesId": series_id}) or []
+
+    def get_manual_import(
+        self, folder: str, series_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Inspect video files in a folder via Sonarr's ManualImport API."""
+        params: dict[str, Any] = {
+            "folder": folder,
+            "filterExistingFiles": "false",
+        }
+        if series_id is not None:
+            params["seriesId"] = series_id
+        return self._request("GET", "manualimport", params=params) or []
+
+    def run_manual_import(
+        self, files: list[dict[str, Any]], import_mode: str = "auto"
+    ) -> dict[str, Any]:
+        """Apply explicit file-to-episode mappings in Sonarr without requiring manual file renames."""
+        return self._request(
+            "POST",
+            "command",
+            json_body={
+                "name": "ManualImport",
+                "files": files,
+                "importMode": import_mode,
+            },
+        )
+

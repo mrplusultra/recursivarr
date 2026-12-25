@@ -614,7 +614,7 @@ def test_reboot_and_year_mismatch_protection_with_candidates(tmp_path: Path) -> 
 
 
 def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -> None:
-    from app.config import PathMapping
+    from app.config import AppConfig, PathMapping
     from app.scanner import scan_library
     from app.sync import _detect_misplaced_warning
 
@@ -656,6 +656,17 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
         {"title": "Ben 10", "genres": ["Animation", "Action"], "originalLanguage": {"name": "English"}},
     )
     assert "inside Anime folder" in warn_cat
+
+    # Flatten nested Season release folders moves video+sub up into Season 04 and removes empty release dir
+    from app.main import ScannerRunner
+    runner = ScannerRunner(AppConfig(instances=[]))
+    ted_dir = tv / "live action" / "drama" / "Ted Lasso"
+    preview = runner.flatten_folder(str(ted_dir), dry_run=True)
+    assert preview["count"] == 2
+    applied = runner.flatten_folder(str(ted_dir), dry_run=False)
+    assert applied["flattened"] is True
+    assert (ted_dir / "Season 04" / "ep.mkv").is_file()
+
 
 
 

@@ -630,6 +630,244 @@ class ScannerRunner:
                         item["status"] = "imported"
         return res
 
+    def _find_arr_media(self, instance_name: str, arr_path: str) -> tuple[InstanceConfig, ArrClient, dict[str, Any]]:
+        inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        client = ArrClient(
+            url=inst.url,
+            api_key=inst.api_key,
+            arr_type=inst.type,
+            timeout=self.config.request_timeout,
+        )
+        norm = arr_path.rstrip("/") or "/"
+        existing = client.get_existing_media() or []
+        media = next(
+            (m for m in existing if str(m.get("path", "")).rstrip("/") == norm),
+            None,
+        )
+        if media is None:
+            raise ValueError(
+                f"Item is not registered in {inst.name} yet — import it first before using Arr Rename or Episode Mapper."
+            )
+        return inst, client, media
+
+    def rename_preview(self, instance_name: str, arr_path: str) -> dict[str, Any]:
+        inst, client, media = self._find_arr_media(instance_name, arr_path)
+        media_id = int(media["id"])
+        raw = client.get_rename_preview(media_id)
+        changes: list[dict[str, Any]] = []
+        for item in raw:
+            fid = item.get("movieFileId") if inst.type == "radarr" else item.get("episodeFileId")
+            if fid is None:
+                continue
+            changes.append(
+                {
+                    "file_id": int(fid),
+                    "existing_path": str(item.get("existingPath") or ""),
+                    "new_path": str(item.get("newPath") or ""),
+                }
+            )
+        return {
+            "arr_type": inst.type,
+            "media_id": media_id,
+            "title": str(media.get("title") or ""),
+            "changes": changes,
+        }
+
+    def rename_apply(
+        self, instance_name: str, arr_path: str, file_ids: list[int]
+    ) -> dict[str, Any]:
+        inst, client, media = self._find_arr_media(instance_name, arr_path)
+        if not file_ids:
+            raise ValueError("No files selected to rename")
+        cmd = client.run_rename_files(int(media["id"]), [int(x) for x in file_ids])
+        self._log_event(
+            "ok",
+            f"[{inst.name}] Triggered native RenameFiles for '{media.get('title')}' ({len(file_ids)} file(s)).",
+        )
+        return {"command_id": cmd.get("id") if isinstance(cmd, dict) else None, "count": len(file_ids)}
+
+    def manual_import_preview(self, instance_name: str, arr_path: str) -> dict[str, Any]:
+        inst, client, media = self._find_arr_media(instance_name, arr_path)
+        if inst.type != "sonarr":
+            raise ValueError("Manual Episode Mapper is for Sonarr TV series")
+        series_id = int(media["id"])
+        episodes_raw = client.get_episodes(series_id)
+        episodes = [
+            {
+                "id": int(ep["id"]),
+                "season": int(ep.get("seasonNumber", 0)),
+                "episode": int(ep.get("episodeNumber", 0)),
+                "title": str(ep.get("title") or ""),
+                "has_file": bool(ep.get("hasFile", False)),
+            }
+            for ep in episodes_raw
+            if ep.get("id") is not None
+        ]
+        episodes.sort(key=lambda e: (e["season"], e["episode"]))
+
+        files_raw = client.get_manual_import(arr_path, series_id=series_id)
+        files = []
+        for f in files_raw:
+            matched_eps = [int(e["id"]) for e in (f.get("episodes") or []) if e.get("id") is not None]
+            rejections = [
+                str(r.get("reason") or r) if isinstance(r, dict) else str(r)
+                for r in (f.get("rejections") or [])
+            ]
+            files.append(
+                {
+                    "path": str(f.get("path") or ""),
+                    "relative_path": str(f.get("relativePath") or f.get("name") or ""),
+                    "size": int(f.get("size") or 0),
+                    "quality": f.get("quality") or {},
+                    "languages": f.get("languages") or [],
+                    "release_group": str(f.get("releaseGroup") or ""),
+                    "episode_ids": matched_eps,
+                    "rejections": rejections,
+                }
+            )
+        return {
+            "series_id": series_id,
+            "title": str(media.get("title") or ""),
+            "episodes": episodes,
+            "files": files,
+        }
+
+    def manual_import_apply(
+        self,
+        instance_name: str,
+        series_id: int,
+        mappings: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        if not mappings:
+            raise ValueError("Select at least one file-to-episode mapping")
+        client = ArrClient(
+            url=inst.url,
+            api_key=inst.api_key,
+            arr_type=inst.type,
+            timeout=self.config.request_timeout,
+        )
+        payload_files: list[dict[str, Any]] = []
+        for m in mappings:
+            ep_ids = [int(x) for x in (m.get("episode_ids") or []) if str(x).isdigit()]
+            if not ep_ids or not m.get("path"):
+                continue
+            payload_files.append(
+                {
+                    "path": str(m["path"]),
+                    "seriesId": int(series_id),
+                    "episodeIds": ep_ids,
+                    "quality": m.get("quality") or {"quality": {"id": 0, "name": "Unknown"}},
+                    "languages": m.get("languages") or [{"id": 1, "name": "English"}],
+                    "releaseGroup": str(m.get("release_group") or ""),
+                }
+            )
+        if not payload_files:
+            raise ValueError("No valid episode mappings provided")
+        cmd = client.run_manual_import(payload_files)
+        self._log_event(
+            "ok",
+            f"[{inst.name}] Mapped {len(payload_files)} episode file(s) via ManualImport.",
+        )
+        return {"command_id": cmd.get("id") if isinstance(cmd, dict) else None, "mapped": len(payload_files)}
+
+    def flatten_folder(self, folder_path: str, dry_run: bool = True) -> dict[str, Any]:
+        """Flatten un-extracted release subfolders (e.g. Season 04/Release.S04E04/ep.mkv -> Season 04/ep.mkv)."""
+        root = Path(folder_path.strip())
+        if not root.exists() or not root.is_dir():
+            raise ValueError(f"Folder does not exist in container: {root}")
+        keep_exts = DEFAULT_VIDEO_EXTS + (".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".nfo")
+        actions: list[dict[str, str]] = []
+        dirs_to_prune: list[Path] = []
+        shell_lines: list[str] = []
+
+        for current_root, _dirs, files in os.walk(root):
+            cur = Path(current_root)
+            if cur == root or is_series_subfolder(cur.name) or is_movie_subfolder(cur.name):
+                continue
+            # Determine target parent: nearest Season/Specials ancestor if any, else show/movie root
+            target_parent = root
+            probe = cur.parent
+            while probe != root and probe.parent != probe:
+                if is_series_subfolder(probe.name):
+                    target_parent = probe
+                    break
+                probe = probe.parent
+
+            moved_any = False
+            for fname in sorted(files):
+                if not fname.lower().endswith(keep_exts):
+                    continue
+                if is_sample_file(fname):
+                    continue
+                src_file = cur / fname
+                dst_file = target_parent / fname
+                if src_file.resolve() == dst_file.resolve():
+                    continue
+                actions.append({"from": str(src_file), "to": str(dst_file)})
+                shell_lines.append(f'mv -n "{src_file}" "{target_parent}/"')
+                moved_any = True
+            if moved_any:
+                dirs_to_prune.append(cur)
+
+        for d in sorted(dirs_to_prune, key=lambda p: len(p.parts), reverse=True):
+            shell_lines.append(f'rmdir "{d}" 2>/dev/null || true')
+
+        writable = os.access(root, os.W_OK)
+        command = "\n".join(shell_lines)
+        if dry_run or not actions:
+            return {
+                "flattened": False,
+                "dry_run": True,
+                "read_only": not writable,
+                "count": len(actions),
+                "actions": actions,
+                "command": command,
+            }
+        if not writable:
+            return {
+                "flattened": False,
+                "dry_run": False,
+                "read_only": True,
+                "count": len(actions),
+                "actions": actions,
+                "command": command,
+            }
+
+        moved_count = 0
+        for act in actions:
+            src_f = Path(act["from"])
+            dst_f = Path(act["to"])
+            if dst_f.exists():
+                continue
+            shutil.move(str(src_f), str(dst_f))
+            moved_count += 1
+        for d in sorted(dirs_to_prune, key=lambda p: len(p.parts), reverse=True):
+            try:
+                if d.exists() and not any(d.iterdir()):
+                    d.rmdir()
+            except OSError:
+                pass
+        self._log_event("ok", f"Flattened {moved_count} file(s) inside '{root}'.")
+        return {
+            "flattened": True,
+            "dry_run": False,
+            "read_only": False,
+            "count": moved_count,
+            "actions": actions,
+            "command": command,
+        }
+
     def move_item(
         self,
         source_path: str,
@@ -880,6 +1118,45 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                         tags=data.get("tags") or [],
                     )
                     self._send_json(200, {"ok": True, "imported": res})
+                elif parsed.path == "/api/rename-preview":
+                    data = self._read_json()
+                    res = runner.rename_preview(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/rename-apply":
+                    data = self._read_json()
+                    res = runner.rename_apply(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                        file_ids=data.get("file_ids") or [],
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/manual-import-preview":
+                    data = self._read_json()
+                    res = runner.manual_import_preview(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/manual-import-apply":
+                    data = self._read_json()
+                    res = runner.manual_import_apply(
+                        instance_name=str(data.get("instance", "")),
+                        series_id=int(data.get("series_id", 0)),
+                        mappings=data.get("mappings") or [],
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/flatten-folder":
+                    data = self._read_json()
+                    res = runner.flatten_folder(
+                        folder_path=str(data.get("folder_path", "")),
+                        dry_run=bool(data.get("dry_run", True)),
+                    )
+                    if res.get("flattened"):
+                        runner.trigger_scan(dry_run_override=True)
+                    self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/move-item":
                     data = self._read_json()
                     res = runner.move_item(

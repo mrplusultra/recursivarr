@@ -744,6 +744,64 @@ UI_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- FLATTEN SUBFOLDERS MODAL -->
+  <div class="modal-backdrop" id="flatten-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span>Flatten Release Subfolders</span>
+        <button class="sm" onclick="closeModal('flatten-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="fl-path" class="mono" style="font-size:12px;color:var(--muted);margin-bottom:10px;word-break:break-all;"></div>
+        <div id="fl-body"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('flatten-modal')">Close</button>
+        <button class="primary" id="fl-apply-btn" style="display:none;" onclick="applyFlattenFolder()">Flatten Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NATIVE ARR RENAME PREVIEW MODAL -->
+  <div class="modal-backdrop" id="rename-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span id="rn-title">Native Arr Rename Preview</span>
+        <button class="sm" onclick="closeModal('rename-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+          Uses your own Radarr/Sonarr naming template &mdash; nothing is renamed until you click <strong>Run Rename</strong>.
+        </div>
+        <div id="rn-body" style="max-height:420px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('rename-modal')">Close</button>
+        <button class="primary" id="rn-apply-btn" style="display:none;" onclick="applyArrRename()">Run Rename</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MANUAL EPISODE MAPPER MODAL (SONARR) -->
+  <div class="modal-backdrop" id="episode-mapper-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span id="em-title">Manual Episode Mapper</span>
+        <button class="sm" onclick="closeModal('episode-mapper-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+          Map any file directly to the exact Season &amp; Episode in Sonarr regardless of filename or order &mdash; no manual renaming required.
+        </div>
+        <div id="em-body" style="max-height:430px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('episode-mapper-modal')">Close</button>
+        <button class="primary" id="em-apply-btn" style="display:none;" onclick="applyEpisodeMappings()">Apply Mappings in Sonarr</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MOVE FOLDER MODAL (WORKS LIVE IF :rw, OR GIVES COPYABLE MV COMMAND IF :ro) -->
   <div class="modal-backdrop" id="move-item-modal">
     <div class="modal">
@@ -1307,8 +1365,8 @@ UI_HTML = """<!DOCTYPE html>
                       ${statusPill(it.status)}
                       <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap;">
                         ${(it.status === 'imported' || it.status === 'already_in_arr')
-                          ? `<button class="sm danger" onclick="removeItemFromArr('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.title || it.folder_name)}', true)">Remove from Arr</button>`
-                          : `<button class="sm" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button><button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
+                          ? `${r.arr_type === 'sonarr' ? `<button class="sm" onclick="openEpisodeMapper('${esc(r.instance)}', '${esc(it.arr_path)}')">Map Episodes</button>` : ''}<button class="sm" onclick="openRenameModal('${esc(r.instance)}', '${esc(it.arr_path)}')">Rename</button><button class="sm" onclick="openFlattenModal('${esc(it.arr_path)}')">Flatten</button><button class="sm danger" onclick="removeItemFromArr('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.title || it.folder_name)}', true)">Remove</button>`
+                          : `<button class="sm" onclick="openFlattenModal('${esc(it.arr_path)}')">Flatten</button><button class="sm" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button><button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
                       </div>
                     </td>
                   </tr>`;
@@ -1875,6 +1933,201 @@ UI_HTML = """<!DOCTYPE html>
           </tr>`).join('')}</tbody>
         </table>` : '<div class="empty">No media folders found at that path.</div>'}
       `;
+    }
+
+    let flFolderPath = '';
+
+    async function openFlattenModal(arrPath) {
+      flFolderPath = arrPath;
+      document.getElementById('fl-path').textContent = arrPath;
+      document.getElementById('fl-apply-btn').style.display = 'none';
+      document.getElementById('fl-body').innerHTML = '<div class="notice">Inspecting nested release subfolders...</div>';
+      openModal('flatten-modal');
+      const resp = await fetch('/api/flatten-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ folder_path: arrPath, dry_run: true })
+      });
+      const data = await resp.json();
+      const box = document.getElementById('fl-body');
+      if (!data.ok) {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Failed to inspect folder')}</div>`;
+        return;
+      }
+      const actions = data.actions || [];
+      if (!actions.length) {
+        box.innerHTML = '<div class="notice ok">Already clean! No nested release subfolders with video/subtitle files found.</div>';
+        return;
+      }
+      const rows = actions.slice(0, 60).map(a =>
+        `<div class="mono" style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border);word-break:break-all;">
+          <span style="color:#f58a7e;">${esc(a.from)}</span><br/>&rarr; <span style="color:#4ade80;">${esc(a.to)}</span>
+        </div>`
+      ).join('');
+      if (data.read_only) {
+        box.innerHTML = `<div class="notice">
+          Found <strong>${actions.length}</strong> file(s) inside nested release subfolders. Because your media mount is Read-Only (<code>:ro</code>), copy and run this safe command on Unraid (or switch mount to <code>:rw</code> for 1-click flatten):
+          <pre class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;max-height:180px;font-size:11px;">${esc(data.command)}</pre>
+          <button class="sm" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(data.command))})">Copy Command</button>
+        </div><div style="max-height:200px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
+      } else {
+        box.innerHTML = `<div class="notice">Found <strong>${actions.length}</strong> file(s) in nested release subfolders ready to flatten (existing files are never overwritten):</div>
+          <div style="max-height:280px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
+        document.getElementById('fl-apply-btn').style.display = 'inline-block';
+      }
+    }
+
+    async function applyFlattenFolder() {
+      const btn = document.getElementById('fl-apply-btn');
+      btn.disabled = true; btn.textContent = 'Flattening...';
+      const resp = await fetch('/api/flatten-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ folder_path: flFolderPath, dry_run: false })
+      });
+      const data = await resp.json();
+      btn.disabled = false; btn.textContent = 'Flatten Now';
+      if (data.ok && data.flattened) {
+        closeModal('flatten-modal');
+        pollUntilDone();
+      } else {
+        document.getElementById('fl-body').innerHTML = `<div class="notice err">${esc(data.error || 'Could not flatten folder')}</div>`;
+      }
+    }
+
+    let rnContext = null;
+
+    async function openRenameModal(instanceName, arrPath) {
+      rnContext = { instanceName, arrPath, fileIds: [] };
+      document.getElementById('rn-title').textContent = `Native Rename Preview (${instanceName})`;
+      document.getElementById('rn-apply-btn').style.display = 'none';
+      document.getElementById('rn-body').innerHTML = '<div class="notice">Loading rename preview from Arr...</div>';
+      openModal('rename-modal');
+      const resp = await fetch('/api/rename-preview', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ instance: instanceName, arr_path: arrPath })
+      });
+      const data = await resp.json();
+      const box = document.getElementById('rn-body');
+      if (!data.ok) {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Rename preview failed')}</div>`;
+        return;
+      }
+      const changes = data.changes || [];
+      if (!changes.length) {
+        box.innerHTML = `<div class="notice ok">All files for <strong>${esc(data.title)}</strong> already match your ${esc(instanceName)} naming format.</div>`;
+        return;
+      }
+      rnContext.fileIds = changes.map(c => c.file_id);
+      box.innerHTML = `<div class="notice"><strong>${changes.length}</strong> file(s) will be renamed by ${esc(instanceName)} for <strong>${esc(data.title)}</strong>:</div>` +
+        changes.map(c => `<div class="mono" style="font-size:11px;padding:6px 0;border-bottom:1px solid var(--border);word-break:break-all;">
+          <span style="color:#f58a7e;">${esc(c.existing_path)}</span><br/>&rarr; <span style="color:#4ade80;">${esc(c.new_path)}</span>
+        </div>`).join('');
+      document.getElementById('rn-apply-btn').style.display = 'inline-block';
+    }
+
+    async function applyArrRename() {
+      if (!rnContext || !rnContext.fileIds.length) return;
+      const btn = document.getElementById('rn-apply-btn');
+      btn.disabled = true; btn.textContent = 'Running...';
+      const resp = await fetch('/api/rename-apply', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ instance: rnContext.instanceName, arr_path: rnContext.arrPath, file_ids: rnContext.fileIds })
+      });
+      const data = await resp.json();
+      btn.disabled = false; btn.textContent = 'Run Rename';
+      if (data.ok) {
+        document.getElementById('rn-body').innerHTML = `<div class="notice ok">Triggered native rename for <strong>${data.count}</strong> file(s) in ${esc(rnContext.instanceName)}.</div>`;
+        btn.style.display = 'none';
+      } else {
+        document.getElementById('rn-body').innerHTML = `<div class="notice err">${esc(data.error || 'Rename failed')}</div>`;
+      }
+    }
+
+    let emContext = null;
+
+    async function openEpisodeMapper(instanceName, arrPath) {
+      emContext = { instanceName, arrPath, seriesId: 0, files: [] };
+      document.getElementById('em-title').textContent = `Manual Episode Mapper (${instanceName})`;
+      document.getElementById('em-apply-btn').style.display = 'none';
+      document.getElementById('em-body').innerHTML = '<div class="notice">Loading files &amp; episode list from Sonarr...</div>';
+      openModal('episode-mapper-modal');
+      const resp = await fetch('/api/manual-import-preview', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ instance: instanceName, arr_path: arrPath })
+      });
+      const data = await resp.json();
+      const box = document.getElementById('em-body');
+      if (!data.ok) {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Failed to load files from Sonarr')}</div>`;
+        return;
+      }
+      emContext.seriesId = data.series_id;
+      emContext.files = data.files || [];
+      document.getElementById('em-title').textContent = `Manual Episode Mapper — ${data.title}`;
+      const eps = data.episodes || [];
+      if (!emContext.files.length) {
+        box.innerHTML = '<div class="empty">Sonarr did not return any video files in this folder.</div>';
+        return;
+      }
+      const epOptions = eps.map(e => {
+        const code = `S${String(e.season).padStart(2,'0')}E${String(e.episode).padStart(2,'0')}`;
+        return `<option value="${e.id}">${code} — ${esc(e.title)}${e.has_file ? ' ✓' : ''}</option>`;
+      }).join('');
+      box.innerHTML = emContext.files.map((f, i) => {
+        const pre = (f.episode_ids && f.episode_ids[0]) ? String(f.episode_ids[0]) : '';
+        return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;">
+            <div class="mono" style="font-size:11px;word-break:break-all;">${esc(f.relative_path || f.path)}</div>
+            ${(f.rejections || []).length ? `<div style="font-size:11px;color:#f5b942;margin-top:2px;">${esc(f.rejections.join('; '))}</div>` : ''}
+          </div>
+          <select id="em-sel-${i}" style="max-width:300px;font-size:12px;">
+            <option value="">(Skip this file)</option>
+            ${epOptions.replace(`value="${pre}"`, `value="${pre}" selected`)}
+          </select>
+        </div>`;
+      }).join('');
+      document.getElementById('em-apply-btn').style.display = 'inline-block';
+    }
+
+    async function applyEpisodeMappings() {
+      if (!emContext) return;
+      const mappings = [];
+      emContext.files.forEach((f, i) => {
+        const val = document.getElementById(`em-sel-${i}`)?.value;
+        if (val) {
+          mappings.push({
+            path: f.path,
+            episode_ids: [Number(val)],
+            quality: f.quality,
+            languages: f.languages,
+            release_group: f.release_group,
+          });
+        }
+      });
+      if (!mappings.length) return alert('Pick at least one episode to map.');
+      const btn = document.getElementById('em-apply-btn');
+      btn.disabled = true; btn.textContent = 'Applying...';
+      const resp = await fetch('/api/manual-import-apply', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: emContext.instanceName,
+          series_id: emContext.seriesId,
+          mappings,
+        })
+      });
+      const data = await resp.json();
+      btn.disabled = false; btn.textContent = 'Apply Mappings in Sonarr';
+      if (data.ok) {
+        document.getElementById('em-body').innerHTML = `<div class="notice ok">Sent <strong>${data.mapped}</strong> episode mapping(s) to Sonarr!</div>`;
+        btn.style.display = 'none';
+      } else {
+        alert('Mapping failed: ' + (data.error || 'Unknown error'));
+      }
     }
 
     let mvSourcePath = '';
