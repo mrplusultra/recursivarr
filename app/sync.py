@@ -503,6 +503,7 @@ def sync_instance(
     library_filter: str | None = None,
     ignored_paths: set[str] | None = None,
     progress_cb: Any = None,
+    cancel_event: Any = None,
 ) -> SyncSummary:
     summary = SyncSummary(
         instance=instance.name,
@@ -560,6 +561,8 @@ def sync_instance(
             tag_cache = {}
 
     for mapping in instance.paths:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         if library_filter and (mapping.library or instance.name).lower() != library_filter.lower():
             continue
         mapping_profile_id = profile_id
@@ -579,6 +582,7 @@ def sync_instance(
             dry_run=dry_run,
             summary=summary,
             progress_cb=progress_cb,
+            cancel_event=cancel_event,
         )
 
     # Refresh final root list for status reporting
@@ -617,7 +621,10 @@ def _sync_single_path(
     dry_run: bool,
     summary: SyncSummary,
     progress_cb: Any = None,
+    cancel_event: Any = None,
 ) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        return
     logger.info(
         "[%s] Scanning %s -> %s",
         instance.name,
@@ -696,6 +703,7 @@ def _sync_single_path(
             dry_run=dry_run,
             summary=summary,
             progress_cb=progress_cb,
+            cancel_event=cancel_event,
         )
     else:
         discovered_arr_roots: set[str] = set()
@@ -801,6 +809,7 @@ def _auto_import_media(
     dry_run: bool,
     summary: SyncSummary,
     progress_cb: Any = None,
+    cancel_event: Any = None,
 ) -> None:
     id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
     arr_base = normalize_arr_path(mapping.arr_path)
@@ -819,12 +828,16 @@ def _auto_import_media(
         })
 
     for local_root, local_media_dirs in media_folders.items():
+        if cancel_event is not None and cancel_event.is_set():
+            return
         arr_root = (
             fixed_root_folder
             if fixed_root_folder is not None
             else normalize_arr_path(to_arr_path(local_root, scan_base_resolved, mapping.arr_path))
         )
         for local_media_dir in local_media_dirs:
+            if cancel_event is not None and cancel_event.is_set():
+                return
             done_dirs += 1
             arr_media_path = normalize_arr_path(
                 to_arr_path(local_media_dir, scan_base_resolved, mapping.arr_path)

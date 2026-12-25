@@ -310,6 +310,7 @@ UI_HTML = """<!DOCTYPE html>
       </label>
       <button id="btn-setup-wizard" style="display:none;" onclick="openSetupWizard()">Setup Wizard</button>
       <button id="btn-scan" onclick="triggerScan()">Scan Now</button>
+      <button id="btn-cancel-scan" class="danger" style="display:none;" onclick="cancelActiveScan()">Cancel Scan</button>
       <button id="btn-import-sel" class="primary" style="display:none;" onclick="openImportModal()" disabled>Import Selected (0)</button>
     </div>
   </header>
@@ -1118,9 +1119,13 @@ UI_HTML = """<!DOCTYPE html>
       const libs = (latestStatus && latestStatus.libraries) || [];
       const bar = document.getElementById('library-filter-bar');
       if (libs.length <= 1) { bar.innerHTML = ''; return; }
+      const scanLibBtn = activeLibraryFilter !== 'all'
+        ? `<button class="sm primary" style="margin-left:6px;" onclick="triggerScan('${esc(activeLibraryFilter)}')" ${latestStatus?.scanning ? 'disabled' : ''}>Scan "${esc(activeLibraryFilter)}"</button>`
+        : '';
       bar.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">Libraries:</span>' +
         `<button class="filter-btn ${activeLibraryFilter === 'all' ? 'active' : ''}" onclick="setLibraryFilter('all')">All Libraries</button>` +
-        libs.map(l => `<button class="filter-btn ${activeLibraryFilter === l ? 'active' : ''}" onclick="setLibraryFilter('${esc(l)}')">${esc(l)}</button>`).join('');
+        libs.map(l => `<button class="filter-btn ${activeLibraryFilter === l ? 'active' : ''}" onclick="setLibraryFilter('${esc(l)}')">${esc(l)}</button>`).join('') +
+        scanLibBtn;
     }
 
     function syncSelectedDefaults(results) {
@@ -1553,6 +1558,7 @@ UI_HTML = """<!DOCTYPE html>
                     ${(p.tags || []).length ? renderTags(p.tags) : '<span style="color:var(--muted);">—</span>'}
                   </td>
                   <td style="white-space:nowrap;">
+                    <button class="sm" onclick="triggerScan('${esc(p.library || inst.name)}')">Scan</button>
                     <button class="sm" onclick='editLibrary(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))})'>Edit</button>
                     ${paths.length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}
                   </td>
@@ -2610,18 +2616,26 @@ UI_HTML = """<!DOCTYPE html>
       await refreshStatus();
     }
 
-    async function triggerScan() {
+    async function triggerScan(libraryName) {
       const isDry = latestStatus ? !!latestStatus.dry_run : true;
+      const scope = libraryName ? `library "${libraryName}"` : 'all libraries';
       if (!isDry) {
         const { warnings } = buildLiveVerificationSummary();
         const warnMsg = warnings.length ? `\n\nWarnings found:\n${warnings.join('\n')}\n` : '';
-        if (!confirm(`Run LIVE scan & auto-import high-confidence matches into Radarr/Sonarr?${warnMsg}`)) {
+        if (!confirm(`Run LIVE scan on ${scope} & auto-import high-confidence matches into Radarr/Sonarr?${warnMsg}`)) {
           return;
         }
       }
       selectedMap = {};
-      await fetch('/scan', {method: 'POST'});
+      const url = libraryName ? ('/scan?library=' + encodeURIComponent(libraryName)) : '/scan';
+      await fetch(url, {method: 'POST'});
       startPolling();
+    }
+
+    async function cancelActiveScan() {
+      const btn = document.getElementById('btn-cancel-scan');
+      if (btn) { btn.disabled = true; btn.textContent = 'Cancelling...'; }
+      await fetch('/api/cancel-scan', {method: 'POST'});
     }
 
     async function openFolderBrowser(targetInputId) {
@@ -3131,6 +3145,14 @@ UI_HTML = """<!DOCTYPE html>
       if (scanBtn) {
         scanBtn.textContent = latestStatus.scanning ? 'Scanning...' : 'Scan Now';
         scanBtn.disabled = !!latestStatus.scanning;
+      }
+      const cancelBtn = document.getElementById('btn-cancel-scan');
+      if (cancelBtn) {
+        cancelBtn.style.display = latestStatus.scanning ? 'inline-flex' : 'none';
+        if (!latestStatus.scanning) {
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = 'Cancel Scan';
+        }
       }
       const wizBtn = document.getElementById('btn-setup-wizard');
       if (wizBtn) {

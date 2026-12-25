@@ -225,6 +225,8 @@ class ScannerRunner:
         self._trigger_event = threading.Event()
         self._pending_dry_run: bool | None = None
         self._pending_selected: dict[str, set[str]] | None = None
+        self._pending_library: str | None = None
+        self._cancel_event = threading.Event()
         self.last_run_at: str | None = None
         self.next_run_at: str | None = None
         self.last_results: list[dict[str, Any]] = []
@@ -249,6 +251,7 @@ class ScannerRunner:
         self,
         dry_run_override: bool | None = None,
         selected_by_instance: dict[str, set[str]] | None = None,
+        library_filter: str | None = None,
     ) -> list[dict[str, Any]]:
         if not self.config.instances:
             return []
@@ -256,8 +259,17 @@ class ScannerRunner:
             logger.info("Scan already in progress; skipping overlapping trigger.")
             return self.last_results
 
+        self._cancel_event.clear()
         effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
-        instances = list(self.config.instances)
+        all_instances = list(self.config.instances)
+        if library_filter:
+            lf_low = library_filter.strip().lower()
+            instances = [
+                inst for inst in all_instances
+                if any((pm.library or inst.name).lower() == lf_low for pm in inst.paths)
+            ] or all_instances
+        else:
+            instances = all_instances
         self.is_scanning = True
         with self._state_lock:
             self._live_summaries = {}
@@ -265,7 +277,7 @@ class ScannerRunner:
                 inst.name: {
                     "instance": inst.name,
                     "arr_type": inst.type,
-                    "library": "",
+                    "library": library_filter or "",
                     "phase": "starting",
                     "current": 0,
                     "total": 0,
@@ -273,10 +285,11 @@ class ScannerRunner:
                 }
                 for inst in instances
             }
-        self.scan_progress = {"phase": "starting", "current": 0, "total": 0, "item": "", "instance": "", "library": ""}
+        self.scan_progress = {"phase": "starting", "current": 0, "total": 0, "item": "", "instance": "", "library": library_filter or ""}
+        scope_msg = f"library '{library_filter}'" if library_filter else f"{len(instances)} app(s)"
         self._log_event(
             "info",
-            f"Started parallel {'Dry Run' if effective_dry_run else 'Live'} scan across {len(instances)} app(s).",
+            f"Started {'Dry Run' if effective_dry_run else 'Live'} scan across {scope_msg}.",
         )
 
         def _on_progress(info: dict[str, Any]) -> None:
@@ -310,8 +323,10 @@ class ScannerRunner:
                     dry_run=effective_dry_run,
                     request_timeout=self.config.request_timeout,
                     selected_paths=sel,
+                    library_filter=library_filter,
                     ignored_paths=set(self.config.ignored_paths),
                     progress_cb=_on_progress,
+                    cancel_event=self._cancel_event,
                 )
                 res_dict = summary.to_dict()
                 with self._state_lock:
@@ -371,6 +386,29 @@ class ScannerRunner:
                 with ThreadPoolExecutor(max_workers=min(4, len(instances))) as pool:
                     results = list(pool.map(_scan_one, instances))
             self.last_run_at = datetime.now(timezone.utc).isoformat()
+            if self._cancel_event.is_set():
+                self._log_event("warn", "Scan cancelled by user (partial results kept).")
+            if library_filter and self.last_results:
+                # Merge the rescanned library's items into existing results so other libraries stay visible
+                by_name = {r.get("instance"): r for r in results}
+                merged: list[dict[str, Any]] = []
+                lf_low = library_filter.strip().lower()
+                for prev in self.last_results:
+                    inst_name = prev.get("instance")
+                    if inst_name in by_name:
+                        new_r = dict(by_name.pop(inst_name))
+                        kept_items = [
+                            it for it in prev.get("items", [])
+                            if (it.get("library") or inst_name or "").lower() != lf_low
+                        ]
+                        new_r["items"] = kept_items + list(new_r.get("items", []))
+                        new_r["discovered_media"] = len(new_r["items"])
+                        merged.append(new_r)
+                    else:
+                        merged.append(prev)
+                merged.extend(by_name.values())
+                self.last_results = merged
+                return merged
             self.last_results = results
             return results
         finally:
@@ -1173,10 +1211,19 @@ class ScannerRunner:
         self,
         dry_run_override: bool | None = None,
         selected_by_instance: dict[str, set[str]] | None = None,
+        library_filter: str | None = None,
     ) -> None:
         self._pending_dry_run = dry_run_override
         self._pending_selected = selected_by_instance
+        self._pending_library = library_filter
         self._trigger_event.set()
+
+    def cancel_scan(self) -> bool:
+        if not self.is_scanning:
+            return False
+        self._cancel_event.set()
+        self._log_event("warn", "Cancelling active scan...")
+        return True
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -1224,10 +1271,16 @@ class ScannerRunner:
         while not self._stop_event.is_set():
             override = self._pending_dry_run
             selected = self._pending_selected
+            lib_filter = self._pending_library
             self._pending_dry_run = None
             self._pending_selected = None
+            self._pending_library = None
             if self.config.instances:
-                self.run_once(dry_run_override=override, selected_by_instance=selected)
+                self.run_once(
+                    dry_run_override=override,
+                    selected_by_instance=selected,
+                    library_filter=lib_filter,
+                )
             if interval_secs <= 0:
                 break
             self.next_run_at = (
@@ -1308,11 +1361,21 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                             for k, v in body["selected_paths"].items()
                             if isinstance(v, list)
                         }
+                    library_filter = qs.get("library", [None])[0] or body.get("library") or None
+                    if isinstance(library_filter, str):
+                        library_filter = library_filter.strip() or None
                     runner.trigger_scan(
                         dry_run_override=dry_override,
                         selected_by_instance=selected_by_instance,
+                        library_filter=library_filter,
                     )
-                    self._send_json(202, {"status": "scan triggered", "dry_run": dry_override})
+                    self._send_json(
+                        202,
+                        {"status": "scan triggered", "dry_run": dry_override, "library": library_filter},
+                    )
+                elif parsed.path == "/api/cancel-scan":
+                    cancelled = runner.cancel_scan()
+                    self._send_json(200, {"ok": True, "cancelled": cancelled})
                 elif parsed.path == "/api/lookup":
                     data = self._read_json()
                     res = runner.lookup_media(
