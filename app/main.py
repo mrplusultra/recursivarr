@@ -1410,7 +1410,7 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                     data = self._read_json()
                     inst, persisted = runner.add_library_path(data)
                     if data.get("scan_now", True):
-                        runner.trigger_scan(dry_run_override=True)
+                        runner.trigger_scan()
                     self._send_json(
                         200,
                         {"ok": True, "instance": inst.to_public_dict(), "persisted": persisted},

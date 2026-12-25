@@ -198,6 +198,24 @@ UI_HTML = """<!DOCTYPE html>
 
     .tab:focus { outline: none; }
     .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .dry-toggle {
+      display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2);
+      font-size: 12px; font-weight: 600; cursor: pointer; user-select: none;
+    }
+    .dry-toggle input { display: none; }
+    .dry-toggle .track {
+      width: 30px; height: 16px; border-radius: 999px; background: #2c3244;
+      position: relative; transition: background 0.15s;
+    }
+    .dry-toggle .track::after {
+      content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+      border-radius: 50%; background: #cbd5e1; transition: transform 0.15s, background 0.15s;
+    }
+    .dry-toggle input:checked + .track { background: rgba(245, 176, 65, 0.35); }
+    .dry-toggle input:checked + .track::after { transform: translateX(14px); background: var(--amber); }
+    .dry-toggle.live { border-color: rgba(46, 204, 113, 0.45); color: var(--green); }
+    .dry-toggle.dry { border-color: rgba(245, 176, 65, 0.45); color: var(--amber); }
     textarea, input[type="text"], input[type="password"], input[type="url"], input[type="number"], select {
       background: #14171f; color: var(--text); border: 1px solid var(--border);
       border-radius: 7px; padding: 8px 10px; font-size: 13px;
@@ -285,7 +303,12 @@ UI_HTML = """<!DOCTYPE html>
       </div>
     </div>
     <div class="actions">
-      <span id="mode-pill" class="pill muted">Loading...</span>
+      <span id="mode-pill" class="pill muted" style="display:none;">Loading...</span>
+      <label id="hdr-dry-wrap" class="dry-toggle dry" title="Toggle Dry Run preview mode vs Live auto-import">
+        <input type="checkbox" id="hdr-dry-toggle" checked onchange="toggleDryRunMode(this.checked)" />
+        <span class="track"></span>
+        <span id="hdr-dry-label">Dry Run: ON</span>
+      </label>
       <button onclick="openSetupWizard()">Setup Wizard</button>
       <button id="btn-scan" onclick="triggerScan()">Scan Now</button>
       <button id="btn-import-sel" class="primary" onclick="openImportModal()" disabled>Import Selected (0)</button>
@@ -669,11 +692,15 @@ UI_HTML = """<!DOCTYPE html>
             <input id="edit-lib-root" type="text" list="mounted-roots-list" placeholder="/movies or /tv" oninput="checkEditLibPathWarning()" />
           </div>
           <div class="field" style="grid-column:1 / -1;">
-            <label>Scan Path</label>
+            <label>Scan Path (inside Recursivarr)</label>
             <div class="input-row">
               <input id="edit-lib-scan" type="text" list="mounted-paths-list" oninput="checkEditLibPathWarning()" />
               <button type="button" class="sm" onclick="openFolderBrowser('edit-lib-scan')">Browse...</button>
             </div>
+          </div>
+          <div class="field" style="grid-column:1 / -1;">
+            <label>Arr Path (as seen by Sonarr/Radarr — leave blank if identical to Scan Path)</label>
+            <input id="edit-lib-arr" type="text" placeholder="e.g. /data/media/tv/animation/anime" oninput="checkEditLibPathWarning()" />
           </div>
           <div class="field">
             <label>Quality Profile Override (optional)</label>
@@ -687,7 +714,7 @@ UI_HTML = """<!DOCTYPE html>
       </div>
       <div class="modal-foot">
         <button onclick="closeModal('edit-lib-modal')">Cancel</button>
-        <button class="primary" onclick="saveEditLibrary()">Save Changes &amp; Dry Run</button>
+        <button class="primary" onclick="saveEditLibrary()">Save Changes &amp; Scan</button>
       </div>
     </div>
   </div>
@@ -1782,8 +1809,9 @@ UI_HTML = """<!DOCTYPE html>
       const el = document.getElementById('edit-lib-path-warning');
       if (!el) return;
       const sp = document.getElementById('edit-lib-scan').value.trim();
+      const ap = (document.getElementById('edit-lib-arr')?.value || '').trim() || sp;
       const rf = document.getElementById('edit-lib-root').value.trim();
-      const warn = getLibraryPathWarning(sp, rf);
+      const warn = getLibraryPathWarning(ap, rf);
       if (!warn) { el.innerHTML = ''; return; }
       el.innerHTML = `<div class="notice ${warn.level === 'err' ? 'err' : ''}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <span><strong>Path check:</strong> ${esc(warn.msg)}.</span>
@@ -1797,6 +1825,7 @@ UI_HTML = """<!DOCTYPE html>
       document.getElementById('edit-lib-orig-path').value = p.scan_path || '';
       document.getElementById('edit-lib-name').value = p.library || '';
       document.getElementById('edit-lib-scan').value = p.scan_path || '';
+      document.getElementById('edit-lib-arr').value = (p.arr_path && p.arr_path !== p.scan_path) ? p.arr_path : '';
       document.getElementById('edit-lib-root').value = p.root_folder || '';
       document.getElementById('edit-lib-profile').value = p.quality_profile || '';
       document.getElementById('edit-lib-tags').value = (p.tags || []).join(', ');
@@ -1807,6 +1836,8 @@ UI_HTML = """<!DOCTYPE html>
 
     async function saveEditLibrary() {
       const fb = document.getElementById('edit-lib-feedback');
+      const sp = document.getElementById('edit-lib-scan').value.trim();
+      const ap = (document.getElementById('edit-lib-arr')?.value || '').trim() || sp;
       const resp = await fetch('/api/libraries', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1814,7 +1845,8 @@ UI_HTML = """<!DOCTYPE html>
           instance: document.getElementById('edit-lib-instance').value,
           original_scan_path: document.getElementById('edit-lib-orig-path').value,
           library: document.getElementById('edit-lib-name').value.trim(),
-          scan_path: document.getElementById('edit-lib-scan').value.trim(),
+          scan_path: sp,
+          arr_path: ap,
           root_folder: document.getElementById('edit-lib-root').value.trim(),
           quality_profile: document.getElementById('edit-lib-profile').value.trim() || null,
           tags: document.getElementById('edit-lib-tags').value.trim(),
@@ -1824,7 +1856,7 @@ UI_HTML = """<!DOCTYPE html>
       const data = await resp.json();
       if (data.ok) {
         closeModal('edit-lib-modal');
-        document.getElementById('lib-feedback').innerHTML = `<div class="notice ok">Saved library changes and started a Dry Run.</div>`;
+        document.getElementById('lib-feedback').innerHTML = `<div class="notice ok">Saved library changes and started a scan.</div>`;
         startPolling();
       } else {
         fb.innerHTML = `<div class="notice err">${esc(data.error || 'Could not save library')}</div>`;
@@ -2399,7 +2431,58 @@ UI_HTML = """<!DOCTYPE html>
       startPolling();
     }
 
+    function buildLiveVerificationSummary() {
+      const configs = (latestStatus && latestStatus.instances) || [];
+      const lines = [];
+      const warnings = [];
+      for (const inst of configs) {
+        for (const p of (inst.paths || [])) {
+          const ap = p.arr_path || p.scan_path;
+          const rf = p.root_folder || '(auto)';
+          lines.push(`• [${inst.type.toUpperCase()}] ${p.library || p.scan_path}: ${p.scan_path} → Arr: ${ap} (Root: ${rf})`);
+          const w = getLibraryPathWarning(ap, p.root_folder || '');
+          if (w && w.level === 'err') {
+            warnings.push(`⚠ ${p.library || p.scan_path}: ${w.msg}`);
+          }
+        }
+      }
+      return { lines, warnings };
+    }
+
+    async function toggleDryRunMode(isDry) {
+      const chk = document.getElementById('hdr-dry-toggle');
+      if (!isDry) {
+        const { lines, warnings } = buildLiveVerificationSummary();
+        const warnText = warnings.length ? `\n\nPATH WARNINGS:\n${warnings.join('\n')}\n` : '';
+        const msg = `Switch to LIVE AUTO-IMPORT mode?\n\nHigh-confidence matches (Exact ID & Title + Year) will be imported into Radarr/Sonarr automatically on scans. Title-only & ambiguous items still require manual review.\n\nConfigured libraries (${lines.length}):\n${lines.join('\n')}${warnText}\nConfirm these paths & root folders are correct?`;
+        if (!confirm(msg)) {
+          if (chk) chk.checked = true;
+          return;
+        }
+      }
+      const resp = await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ dry_run: !!isDry })
+      });
+      const data = await resp.json();
+      if (!data.ok) {
+        alert(data.error || 'Could not update Dry Run setting');
+        if (chk) chk.checked = !isDry;
+        return;
+      }
+      await refreshStatus();
+    }
+
     async function triggerScan() {
+      const isDry = latestStatus ? !!latestStatus.dry_run : true;
+      if (!isDry) {
+        const { warnings } = buildLiveVerificationSummary();
+        const warnMsg = warnings.length ? `\n\nWarnings found:\n${warnings.join('\n')}\n` : '';
+        if (!confirm(`Run LIVE scan & auto-import high-confidence matches into Radarr/Sonarr?${warnMsg}`)) {
+          return;
+        }
+      }
       selectedMap = {};
       await fetch('/scan', {method: 'POST'});
       startPolling();
@@ -2909,9 +2992,20 @@ UI_HTML = """<!DOCTYPE html>
         ? '<span class="pill accent">Scanning folders...</span>' : '';
 
       const modePill = document.getElementById('mode-pill');
-      const isDry = results.length ? results.every(r => r.dry_run) : latestStatus.dry_run;
-      modePill.textContent = latestStatus.scanning ? 'Scanning...' : (isDry ? 'Dry Run Preview' : 'Live Mode');
-      modePill.className = 'pill ' + (latestStatus.scanning ? 'accent' : (isDry ? 'amber' : 'green'));
+      const isDry = !!latestStatus.dry_run;
+      if (modePill) {
+        modePill.textContent = latestStatus.scanning ? 'Scanning...' : (isDry ? 'Dry Run Preview' : 'Live Mode');
+        modePill.className = 'pill ' + (latestStatus.scanning ? 'accent' : (isDry ? 'amber' : 'green'));
+        modePill.style.display = latestStatus.scanning ? 'inline-flex' : 'none';
+      }
+      const hdrChk = document.getElementById('hdr-dry-toggle');
+      const hdrWrap = document.getElementById('hdr-dry-wrap');
+      const hdrLbl = document.getElementById('hdr-dry-label');
+      if (hdrChk && hdrWrap && hdrLbl) {
+        hdrChk.checked = isDry;
+        hdrWrap.className = 'dry-toggle ' + (isDry ? 'dry' : 'live');
+        hdrLbl.textContent = isDry ? 'Dry Run: ON' : 'Live Mode';
+      }
 
       syncSelectedDefaults(results);
       renderOnboarding(configs);
