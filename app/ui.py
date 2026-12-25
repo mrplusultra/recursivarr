@@ -1346,8 +1346,15 @@ UI_HTML = """<!DOCTYPE html>
     let tablePointerDown = false;
     let lastTableScrollTs = 0;
     let scrollResumeTimer = null;
+    const tablePageLimitMap = {};
     window.addEventListener('pointerup', () => { tablePointerDown = false; });
     window.addEventListener('mouseup', () => { tablePointerDown = false; });
+
+    function showMoreTableRows(instName, delta) {
+      const cur = tablePageLimitMap[instName] || 100;
+      tablePageLimitMap[instName] = delta < 0 ? 1000000 : (cur + delta);
+      renderDiscovered(true);
+    }
 
     function renderDiscovered(force) {
       const results = (latestStatus && latestStatus.last_results) || [];
@@ -1356,7 +1363,7 @@ UI_HTML = """<!DOCTYPE html>
       const sortBy = document.getElementById('sort-select')?.value || 'action';
       const el = document.getElementById('discovered-container');
       const pillsEl = document.getElementById('status-pills-bar');
-      // Never wipe table DOM while user is interacting with a dropdown/input, dragging a scrollbar, or actively scrolling
+      // Never wipe table DOM while user is interacting with a dropdown/input, dragging a scrollbar, actively scrolling, or scrolled down mid-scan
       const active = document.activeElement;
       if (!force && active && el.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) {
         return;
@@ -1364,12 +1371,16 @@ UI_HTML = """<!DOCTYPE html>
       if (!force && (tablePointerDown || (Date.now() - lastTableScrollTs < 1500))) {
         return;
       }
+      if (!force && latestStatus && latestStatus.scanning) {
+        const anyScrolled = Array.from(el.querySelectorAll('.table-scroll[data-inst]')).some(s => s.scrollTop > 10);
+        if (anyScrolled) return;
+      }
       const sig = JSON.stringify([
         activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy,
         results.map(r => {
           const items = r.items || [];
           const last = items.length ? items[items.length - 1] : null;
-          return [r.instance, items.length, (r.errors || []).length, last ? (last.arr_path || last.title) : '', selectedMap[r.instance] ? selectedMap[r.instance].size : 0];
+          return [r.instance, items.length, (r.errors || []).length, last ? (last.arr_path || last.title) : '', selectedMap[r.instance] ? selectedMap[r.instance].size : 0, tablePageLimitMap[r.instance] || 100];
         })
       ]);
       if (!force && sig === lastDiscoveredSig) {
@@ -1465,7 +1476,7 @@ UI_HTML = """<!DOCTYPE html>
                 <th>Status</th>
               </tr></thead>
               <tbody>
-                ${filtered.map((it, idx) => {
+                ${filtered.slice(0, tablePageLimitMap[r.instance] || 100).map((it, idx) => {
                   const canSelect = it.status === 'would_import';
                   const isChecked = canSelect && selSet.has(it.arr_path);
                   const fixId = `fix-${r.instance}-${idx}`;
@@ -1525,6 +1536,12 @@ UI_HTML = """<!DOCTYPE html>
                     </td>
                   </tr>`;
                 }).join('')}
+                ${filtered.length > (tablePageLimitMap[r.instance] || 100) ? `
+                  <tr><td colspan="6" style="text-align:center;padding:12px;">
+                    <span style="font-size:12px;color:var(--muted);margin-right:10px;">Showing ${Math.min(filtered.length, tablePageLimitMap[r.instance] || 100)} of ${filtered.length} items</span>
+                    <button type="button" class="sm primary" onclick="showMoreTableRows('${esc(r.instance)}', 100)">Show 100 More</button>
+                    <button type="button" class="sm" style="margin-left:6px;" onclick="showMoreTableRows('${esc(r.instance)}', -1)">Show All (${filtered.length})</button>
+                  </td></tr>` : ''}
               </tbody>
             </table></div>` : `<div class="empty">No items in <strong>${esc(r.instance)}</strong> match your active filter${activeLibraryFilter !== 'all' ? ' (Library: <strong>' + esc(activeLibraryFilter) + '</strong>)' : ''}. <button class="sm" style="margin-left:8px;" onclick="resetAllFilters()">Show All Items</button></div>`}
           </div>
