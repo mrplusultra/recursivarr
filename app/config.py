@@ -169,8 +169,46 @@ class InstanceConfig:
 
 
 @dataclass
+class PlexServerConfig:
+    name: str
+    url: str
+    token: str
+    instances: list[str] = field(default_factory=list)  # empty = all Arr instances
+
+    def __post_init__(self) -> None:
+        self.name = (self.name or "Plex").strip()
+        self.url = (self.url or "").strip().rstrip("/")
+        self.token = (self.token or "").strip()
+        self.instances = [str(i).strip() for i in (self.instances or []) if str(i).strip()]
+
+    def links_to(self, instance_name: str) -> bool:
+        if not self.instances:
+            return True
+        low = (instance_name or "").strip().lower()
+        return any(i.lower() == low for i in self.instances)
+
+    def to_public_dict(self) -> dict:
+        masked = f"••••{self.token[-4:]}" if len(self.token) > 4 else "••••"
+        return {
+            "name": self.name,
+            "url": self.url,
+            "token_masked": masked,
+            "instances": list(self.instances),
+        }
+
+    def to_yaml_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "url": self.url,
+            "token": self.token,
+            "instances": list(self.instances),
+        }
+
+
+@dataclass
 class AppConfig:
     instances: list[InstanceConfig] = field(default_factory=list)
+    plex_servers: list[PlexServerConfig] = field(default_factory=list)
     scan_interval_minutes: int = 60
     dry_run: bool = False
     log_level: str = "INFO"
@@ -367,9 +405,30 @@ def load_config(config_file: str | None = None) -> AppConfig:
     skip_startup_scan_if_cached = _parse_bool(global_cfg.get("skip_startup_scan_if_cached"), default=True)
     plex_url = str(os.environ.get("PLEX_URL", global_cfg.get("plex_url", "")) or "").strip().rstrip("/")
     plex_token = str(os.environ.get("PLEX_TOKEN", global_cfg.get("plex_token", "")) or "").strip()
+    plex_servers: list[PlexServerConfig] = []
+    raw_plex = raw.get("plex_servers") or global_cfg.get("plex_servers") or []
+    if isinstance(raw_plex, list):
+        for entry in raw_plex:
+            if not isinstance(entry, dict):
+                continue
+            u = str(entry.get("url", "") or "").strip().rstrip("/")
+            t = str(entry.get("token", "") or "").strip()
+            if not u or not t:
+                continue
+            plex_servers.append(
+                PlexServerConfig(
+                    name=str(entry.get("name", "Plex") or "Plex").strip(),
+                    url=u,
+                    token=t,
+                    instances=list(entry.get("instances") or []),
+                )
+            )
+    if not plex_servers and plex_url and plex_token:
+        plex_servers.append(PlexServerConfig(name="Plex", url=plex_url, token=plex_token, instances=[]))
 
     return AppConfig(
         instances=instances,
+        plex_servers=plex_servers,
         scan_interval_minutes=scan_interval,
         dry_run=dry_run,
         log_level=log_level,
@@ -413,6 +472,7 @@ def save_config(config: AppConfig, config_file: str | None = None) -> Path:
             "plex_token": config.plex_token,
         },
         "instances": [inst.to_yaml_dict() for inst in config.instances],
+        "plex_servers": [p.to_yaml_dict() for p in config.plex_servers],
     }
     with cfg_path.open("w", encoding="utf-8") as fh:
         yaml.safe_dump(payload, fh, sort_keys=False)

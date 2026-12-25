@@ -678,29 +678,47 @@ UI_HTML = """<!DOCTYPE html>
 
       <div class="panel">
         <div class="panel-header">
-          <div class="panel-title">Plex Sync Verification (Optional)</div>
-          <span id="plex-status-pill" style="font-size:12px;color:var(--muted);">Not connected</span>
+          <div class="panel-title">Plex Servers &amp; Sync Verification (Optional)</div>
+          <span id="plex-status-pill" style="font-size:12px;color:var(--muted);">No Plex servers</span>
         </div>
         <div class="panel-body">
           <div id="plex-feedback"></div>
-          <div class="form-grid">
-            <div class="field">
-              <label>Plex Server URL</label>
-              <input id="set-plex-url" type="text" placeholder="http://your-plex-ip:32400" />
-            </div>
-            <div class="field">
-              <label>X-Plex-Token (leave blank to keep saved)</label>
-              <input id="set-plex-token" type="password" placeholder="Your X-Plex-Token" />
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-            <button type="button" onclick="testPlexConnection()">Test Connection</button>
-            <button type="button" class="primary" onclick="savePlexSettings()">Save Plex Settings</button>
-            <button type="button" id="plex-sync-btn" style="display:none;" onclick="runPlexSyncCheck()">Run Plex Sync Check Now</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;" id="plex-global-actions">
+            <button type="button" class="primary" id="plex-sync-btn" style="display:none;" onclick="runPlexSyncCheck()">Run Plex Sync Check Now</button>
             <button type="button" id="plex-refresh-btn" style="display:none;" onclick="refreshPlexLibraries('')">Scan All Plex Libraries</button>
           </div>
+          <div id="plex-servers-list" style="margin-bottom:14px;"></div>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:var(--panel-2);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <div id="plex-form-title" style="font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);">Add Plex Server</div>
+              <button type="button" class="sm" id="plex-cancel-edit-btn" style="display:none;" onclick="resetPlexForm()">Cancel Edit</button>
+            </div>
+            <input id="set-plex-orig-name" type="hidden" value="" />
+            <div class="form-grid">
+              <div class="field">
+                <label>Server Name</label>
+                <input id="set-plex-name" type="text" placeholder="e.g. Main Plex, 4K Plex, Anime Plex" />
+              </div>
+              <div class="field">
+                <label>Plex Server URL</label>
+                <input id="set-plex-url" type="text" placeholder="http://your-plex-ip:32400" />
+              </div>
+              <div class="field">
+                <label>X-Plex-Token (leave blank to keep saved on edit)</label>
+                <input id="set-plex-token" type="password" placeholder="Your X-Plex-Token" />
+              </div>
+            </div>
+            <div style="margin-top:10px;">
+              <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;">Linked Arr Instances (leave all unchecked to link to <strong>All Arr Instances</strong>)</label>
+              <div id="plex-instance-checkboxes" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+              <button type="button" onclick="testPlexConnection()">Test Connection</button>
+              <button type="button" class="primary" onclick="savePlexServer()">Save Plex Server</button>
+            </div>
+          </div>
           <div style="font-size:11px;color:var(--muted);margin-top:8px;">
-            When connected, Recursivarr cross-checks your Plex libraries to show <strong>Plex &#10003;</strong> / <strong>Not in Plex</strong> badges and adds <strong>Missing in Plex</strong> &amp; <strong>In Plex, Not in Arr</strong> filter pills.
+            Add one or more Plex servers and tie each to specific Radarr/Sonarr instances (or all). Recursivarr shows <strong>Plex &#10003;</strong> / <strong>Not in Plex</strong> badges and adds <strong>Missing in Plex</strong> &amp; <strong>In Plex, Not in Arr</strong> filter pills.
           </div>
         </div>
       </div>
@@ -1621,8 +1639,9 @@ UI_HTML = """<!DOCTYPE html>
                         ${it.status === 'extras' && it.extras_kind === 'extras_bonus' ? '<span class="pill muted" style="font-size:10px;">Bonus / Menus / NCOP</span>' : ''}
                         ${it.arr_file_status === 'missing_files' ? `<span class="pill red" style="font-size:10px;" title="Tracked in Arr but 0 files detected on disk">${esc(it.arr_file_label || '0 files in Arr')}</span><button class="sm" style="padding:1px 6px;font-size:10px;" onclick="refreshArrItem('${esc(r.instance)}', '${esc(it.arr_path)}', this)">Refresh Arr</button>` : ''}
                         ${it.arr_file_status === 'ok' && it.arr_file_label ? `<span class="pill green" style="font-size:10px;">${esc(it.arr_file_label)}</span>` : ''}
-                        ${it.in_plex === true ? `<span class="pill" style="font-size:10px;background:rgba(229,160,13,0.16);color:#f5c542;border:1px solid rgba(229,160,13,0.35);" title="Verified in Plex${it.plex_title ? ': ' + esc(it.plex_title) : ''}">Plex &#10003;</span>` : ''}
-                        ${it.in_plex === false ? `<span class="pill muted" style="font-size:10px;" title="Not found in Plex libraries">Not in Plex</span><button class="sm" style="padding:1px 6px;font-size:10px;" onclick="refreshPlexLibraries('${esc(r.arr_type)}', this)">Scan Plex</button>` : ''}
+                        ${it.in_plex === true ? `<span class="pill" style="font-size:10px;background:rgba(229,160,13,0.16);color:#f5c542;border:1px solid rgba(229,160,13,0.35);" title="Verified in Plex${it.plex_title ? ': ' + esc(it.plex_title) : ''}${it.plex_servers && it.plex_servers.length ? ' (' + esc(it.plex_servers.join(', ')) + ')' : ''}">Plex &#10003;${(latestStatus?.plex_servers?.length || 0) > 1 && it.plex_servers?.length ? ' (' + esc(it.plex_servers.join(', ')) + ')' : ''}</span>` : ''}
+                        ${it.in_plex === true && it.plex_missing_servers && it.plex_missing_servers.length > 0 ? `<span class="pill muted" style="font-size:10px;" title="Missing from linked Plex server(s)">Missing: ${esc(it.plex_missing_servers.join(', '))}</span>` : ''}
+                        ${it.in_plex === false ? `<span class="pill muted" style="font-size:10px;" title="Not found in linked Plex server(s)">Not in Plex</span><button class="sm" style="padding:1px 6px;font-size:10px;" onclick="refreshPlexLibraries('${esc(r.arr_type)}', this, '${esc(r.instance)}')">Scan Plex</button>` : ''}
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
                         ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">${searchBtnLabel}</button>` : ''}
                       </div>
@@ -2361,14 +2380,14 @@ UI_HTML = """<!DOCTYPE html>
       }
       const tzLbl = document.getElementById('sched-tz-label');
       if (tzLbl && status.server_timezone) tzLbl.textContent = status.server_timezone;
+      const plexSrvs = status.plex_servers || [];
       const pp = document.getElementById('plex-status-pill');
-      if (pp) pp.innerHTML = status.plex_configured ? `<span style="color:var(--green);">Connected (${esc(status.plex_url)})</span>` : 'Not connected';
+      if (pp) pp.innerHTML = plexSrvs.length ? `<span style="color:var(--green);">${plexSrvs.length} Plex server(s) connected</span>` : 'No Plex servers';
       const psb = document.getElementById('plex-sync-btn');
-      if (psb) psb.style.display = status.plex_configured ? '' : 'none';
+      if (psb) psb.style.display = plexSrvs.length ? '' : 'none';
       const prb = document.getElementById('plex-refresh-btn');
-      if (prb) prb.style.display = status.plex_configured ? '' : 'none';
-      const pu = document.getElementById('set-plex-url');
-      if (pu && !settingsInitialized) pu.value = status.plex_url || '';
+      if (prb) prb.style.display = plexSrvs.length ? '' : 'none';
+      renderPlexServers(plexSrvs, status.instances || []);
 
       if (!settingsInitialized) {
         settingsInitialized = true;
@@ -2426,6 +2445,86 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
+    let plexInstancesSig = '';
+    function renderPlexServers(servers, instances) {
+      const listEl = document.getElementById('plex-servers-list');
+      if (listEl) {
+        if (!servers.length) {
+          listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">No Plex servers added yet. Add one below to enable cross-sync verification.</div>';
+        } else {
+          listEl.innerHTML = servers.map(s => {
+            const linked = (s.instances && s.instances.length)
+              ? s.instances.map(i => `<span class="pill blue" style="font-size:11px;">${esc(i)}</span>`).join(' ')
+              : '<span class="pill green" style="font-size:11px;">All Arr Instances</span>';
+            return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);margin-bottom:8px;">
+              <div>
+                <div style="font-weight:700;font-size:13px;">${esc(s.name)} <span style="font-weight:400;color:var(--muted);font-size:12px;">${esc(s.url)}</span></div>
+                <div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--muted);">
+                  <span>Token: <code>${esc(s.token_masked || '••••')}</code></span>
+                  <span>Linked to:</span> ${linked}
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="sm" onclick="testSavedPlexServer('${esc(s.name)}')">Test</button>
+                <button type="button" class="sm" onclick="refreshPlexLibraries('', this, '', '${esc(s.name)}')">Scan</button>
+                <button type="button" class="sm" onclick="editPlexServer('${esc(s.name)}')">Edit</button>
+                <button type="button" class="sm danger" onclick="deletePlexServer('${esc(s.name)}')">Remove</button>
+              </div>
+            </div>`;
+          }).join('');
+        }
+      }
+      const cbEl = document.getElementById('plex-instance-checkboxes');
+      const sig = instances.map(i => i.name).join('|');
+      if (cbEl && sig !== plexInstancesSig) {
+        plexInstancesSig = sig;
+        cbEl.innerHTML = instances.length
+          ? instances.map(i => `<label style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="plex-inst-cb" value="${esc(i.name)}" /> ${esc(i.name)} <span style="color:var(--muted);font-size:11px;">(${esc(i.type)})</span></label>`).join('')
+          : '<span style="font-size:12px;color:var(--muted);">No Arr instances configured yet.</span>';
+      }
+    }
+
+    function editPlexServer(name) {
+      const srv = (latestStatus?.plex_servers || []).find(s => s.name === name);
+      if (!srv) return;
+      document.getElementById('set-plex-orig-name').value = srv.name;
+      document.getElementById('set-plex-name').value = srv.name;
+      document.getElementById('set-plex-url').value = srv.url;
+      document.getElementById('set-plex-token').value = '';
+      document.querySelectorAll('.plex-inst-cb').forEach(cb => {
+        cb.checked = (srv.instances || []).includes(cb.value);
+      });
+      document.getElementById('plex-form-title').textContent = `Edit Plex Server: ${srv.name}`;
+      document.getElementById('plex-cancel-edit-btn').style.display = '';
+    }
+
+    function resetPlexForm() {
+      document.getElementById('set-plex-orig-name').value = '';
+      document.getElementById('set-plex-name').value = '';
+      document.getElementById('set-plex-url').value = '';
+      document.getElementById('set-plex-token').value = '';
+      document.querySelectorAll('.plex-inst-cb').forEach(cb => cb.checked = false);
+      document.getElementById('plex-form-title').textContent = 'Add Plex Server';
+      document.getElementById('plex-cancel-edit-btn').style.display = 'none';
+    }
+
+    async function testSavedPlexServer(name) {
+      const fb = document.getElementById('plex-feedback');
+      fb.innerHTML = `<div class="notice">Testing ${esc(name)}...</div>`;
+      const resp = await fetch('/api/plex/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ name }),
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        const libs = (data.sections || []).map(s => `${s.title} (${s.type})`).join(', ');
+        fb.innerHTML = `<div class="notice ok">Connected to <strong>${esc(data.server_name)}</strong> — libraries: ${esc(libs || 'none')}</div>`;
+      } else {
+        fb.innerHTML = `<div class="notice err">Plex test failed: ${esc(data.error || 'Unknown error')}</div>`;
+      }
+    }
+
     async function testPlexConnection() {
       const fb = document.getElementById('plex-feedback');
       fb.innerHTML = '<div class="notice">Testing Plex connection...</div>';
@@ -2433,6 +2532,7 @@ UI_HTML = """<!DOCTYPE html>
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
+          name: document.getElementById('set-plex-orig-name').value.trim(),
           url: document.getElementById('set-plex-url').value.trim(),
           token: document.getElementById('set-plex-token').value.trim(),
         }),
@@ -2446,19 +2546,38 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
-    async function savePlexSettings() {
+    async function savePlexServer() {
       const fb = document.getElementById('plex-feedback');
+      const origName = document.getElementById('set-plex-orig-name').value.trim();
+      const name = document.getElementById('set-plex-name').value.trim() || 'Plex';
       const url = document.getElementById('set-plex-url').value.trim();
       const token = document.getElementById('set-plex-token').value.trim();
-      const resp = await fetch('/api/settings', {
+      const instances = Array.from(document.querySelectorAll('.plex-inst-cb:checked')).map(cb => cb.value);
+      const resp = await fetch('/api/plex/servers', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ plex_url: url, ...(token ? { plex_token: token } : {}), clear_plex: !url }),
+        body: JSON.stringify({ name, url, token, instances, original_name: origName }),
       });
       const data = await resp.json();
-      fb.innerHTML = data.ok
-        ? '<div class="notice ok">Plex settings saved. Click <strong>Run Plex Sync Check Now</strong> to verify your library.</div>'
-        : `<div class="notice err">Error: ${esc(data.error || 'Save failed')}</div>`;
+      if (data.ok) {
+        fb.innerHTML = `<div class="notice ok">Saved Plex server <strong>${esc(name)}</strong>. Click <strong>Run Plex Sync Check Now</strong> to verify your library.</div>`;
+        resetPlexForm();
+        await refreshStatus();
+      } else {
+        fb.innerHTML = `<div class="notice err">Error: ${esc(data.error || 'Save failed')}</div>`;
+      }
+    }
+
+    async function deletePlexServer(name) {
+      if (!confirm(`Remove Plex server "${name}"?`)) return;
+      const resp = await fetch('/api/plex/servers/delete', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ name }),
+      });
+      const data = await resp.json();
+      const fb = document.getElementById('plex-feedback');
+      if (fb) fb.innerHTML = data.ok ? `<div class="notice ok">Removed Plex server <strong>${esc(name)}</strong>.</div>` : `<div class="notice err">${esc(data.error || 'Delete failed')}</div>`;
       await refreshStatus();
     }
 
@@ -2475,13 +2594,13 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
-    async function refreshPlexLibraries(arrType, btn) {
+    async function refreshPlexLibraries(arrType, btn, instanceName, serverName) {
       if (btn) { btn.disabled = true; btn.textContent = 'Scanning...'; }
       try {
         const resp = await fetch('/api/plex/refresh', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ arr_type: arrType || '' }),
+          body: JSON.stringify({ arr_type: arrType || '', instance: instanceName || '', server_name: serverName || '' }),
         });
         const data = await resp.json();
         if (btn) btn.textContent = data.ok ? 'Plex Scan Started ✓' : 'Failed';

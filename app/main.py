@@ -24,6 +24,7 @@ from app.config import (
     DEFAULT_VIDEO_EXTS,
     InstanceConfig,
     PathMapping,
+    PlexServerConfig,
     load_config,
     save_config,
 )
@@ -1119,47 +1120,145 @@ class ScannerRunner:
                 return pm_sp + ap[len(pm_ap):]
         return ap
 
+    def _active_plex_servers(self) -> list[PlexServerConfig]:
+        if self.config.plex_servers:
+            return list(self.config.plex_servers)
+        if self.config.plex_url and self.config.plex_token:
+            return [PlexServerConfig(name="Plex", url=self.config.plex_url, token=self.config.plex_token)]
+        return []
+
     def _annotate_with_plex(self, results: list[dict[str, Any]]) -> dict[str, Any] | None:
-        if not self.config.plex_url or not self.config.plex_token:
+        servers = self._active_plex_servers()
+        if not servers:
             return None
-        try:
-            client = PlexClient(self.config.plex_url, self.config.plex_token, timeout=min(self.config.request_timeout, 20))
-            idx = client.build_index()
-        except Exception as exc:
-            logger.warning("Plex sync check skipped: %s", exc)
-            return {"error": str(exc)}
+        indexes: list[tuple[PlexServerConfig, Any]] = []
+        errors: list[str] = []
+        for srv in servers:
+            try:
+                client = PlexClient(srv.url, srv.token, timeout=min(self.config.request_timeout, 20))
+                indexes.append((srv, client.build_index()))
+            except Exception as exc:
+                logger.warning("Plex sync check skipped for '%s': %s", srv.name, exc)
+                errors.append(f"{srv.name}: {exc}")
+        if not indexes:
+            return {"error": "; ".join(errors) or "Could not reach any Plex server"}
         matched = 0
         missing = 0
         for r in results:
+            inst_name = str(r.get("instance", ""))
             arr_type = r.get("arr_type", "radarr")
+            linked = [(srv, idx) for srv, idx in indexes if srv.links_to(inst_name)]
+            if not linked:
+                continue
             for it in (r.get("items") or []):
                 if it.get("status") == "extras":
                     continue
-                ok, ptitle = idx.match_item(
-                    arr_type=arr_type,
-                    external_id=it.get("external_id"),
-                    folder_name=str(it.get("folder_name", "")),
-                    title=it.get("title"),
-                )
-                it["in_plex"] = ok
-                it["plex_title"] = ptitle
-                if ok:
+                found_on: list[str] = []
+                missing_on: list[str] = []
+                first_title = ""
+                for srv, idx in linked:
+                    ok, ptitle = idx.match_item(
+                        arr_type=arr_type,
+                        external_id=it.get("external_id"),
+                        folder_name=str(it.get("folder_name", "")),
+                        title=it.get("title"),
+                    )
+                    if ok:
+                        found_on.append(srv.name)
+                        if not first_title and ptitle:
+                            first_title = ptitle
+                    else:
+                        missing_on.append(srv.name)
+                it["in_plex"] = len(found_on) > 0
+                it["plex_title"] = first_title
+                it["plex_servers"] = found_on
+                it["plex_missing_servers"] = missing_on
+                if found_on:
                     matched += 1
                 else:
                     missing += 1
-        return {"server_name": idx.server_name, "matched": matched, "missing": missing, "sections": idx.sections}
+        return {
+            "server_name": ", ".join(srv.name for srv, _ in indexes),
+            "servers_checked": [srv.name for srv, _ in indexes],
+            "errors": errors,
+            "matched": matched,
+            "missing": missing,
+        }
 
-    def test_plex_connection(self, url: str = "", token: str = "") -> dict[str, Any]:
-        u = (url or self.config.plex_url or "").strip()
-        t = (token or self.config.plex_token or "").strip()
+    def test_plex_connection(self, url: str = "", token: str = "", name: str = "") -> dict[str, Any]:
+        u = (url or "").strip()
+        t = (token or "").strip()
+        if name:
+            existing = next((s for s in self._active_plex_servers() if s.name.lower() == name.strip().lower()), None)
+            if existing:
+                u = u or existing.url
+                t = t or existing.token
+        if not u and not t and self._active_plex_servers():
+            u = self._active_plex_servers()[0].url
+            t = self._active_plex_servers()[0].token
         if not u or not t:
             raise ValueError("Plex URL and X-Plex-Token are required")
         client = PlexClient(u, t, timeout=min(self.config.request_timeout, 15))
         return client.test_connection()
 
+    def upsert_plex_server(
+        self,
+        name: str,
+        url: str,
+        token: str = "",
+        instances: list[str] | None = None,
+        original_name: str = "",
+    ) -> dict[str, Any]:
+        clean_name = (name or "").strip() or "Plex"
+        clean_url = (url or "").strip().rstrip("/")
+        clean_token = (token or "").strip()
+        if not clean_url:
+            raise ValueError("Plex Server URL is required")
+        lookup = (original_name or clean_name).strip().lower()
+        existing_idx = next(
+            (i for i, s in enumerate(self.config.plex_servers) if s.name.lower() == lookup),
+            None,
+        )
+        if not clean_token and existing_idx is not None:
+            clean_token = self.config.plex_servers[existing_idx].token
+        if not clean_token:
+            raise ValueError("X-Plex-Token is required for a new Plex server")
+        srv = PlexServerConfig(
+            name=clean_name,
+            url=clean_url,
+            token=clean_token,
+            instances=list(instances or []),
+        )
+        if existing_idx is not None:
+            self.config.plex_servers[existing_idx] = srv
+        else:
+            self.config.plex_servers.append(srv)
+        # Keep legacy fields synced to first server for backwards compatibility
+        self.config.plex_url = self.config.plex_servers[0].url
+        self.config.plex_token = self.config.plex_servers[0].token
+        save_config(self.config, self.config_file)
+        self._log_event("info", f"Saved Plex server '{srv.name}' ({srv.url})")
+        return srv.to_public_dict()
+
+    def delete_plex_server(self, name: str) -> bool:
+        target = (name or "").strip().lower()
+        before = len(self.config.plex_servers)
+        self.config.plex_servers = [s for s in self.config.plex_servers if s.name.lower() != target]
+        if len(self.config.plex_servers) == before:
+            raise ValueError(f"Plex server '{name}' not found")
+        if self.config.plex_servers:
+            self.config.plex_url = self.config.plex_servers[0].url
+            self.config.plex_token = self.config.plex_servers[0].token
+        else:
+            self.config.plex_url = ""
+            self.config.plex_token = ""
+        save_config(self.config, self.config_file)
+        self._log_event("info", f"Removed Plex server '{name}'")
+        return True
+
     def run_plex_sync_check(self) -> dict[str, Any]:
-        if not self.config.plex_url or not self.config.plex_token:
-            raise ValueError("Configure Plex URL and X-Plex-Token first")
+        if not self._active_plex_servers():
+            raise ValueError("Add at least one Plex server first")
         res = self._annotate_with_plex(self.last_results)
         if not res or res.get("error"):
             raise ValueError((res or {}).get("error", "Plex sync check failed"))
@@ -1167,14 +1266,27 @@ class ScannerRunner:
         self._log_event("info", f"Plex sync check ({res['server_name']}): {res['matched']} in Plex, {res['missing']} missing")
         return res
 
-    def refresh_plex_libraries(self, arr_type: str = "") -> dict[str, Any]:
-        if not self.config.plex_url or not self.config.plex_token:
-            raise ValueError("Configure Plex URL and X-Plex-Token first")
+    def refresh_plex_libraries(
+        self, arr_type: str = "", instance_name: str = "", server_name: str = ""
+    ) -> dict[str, Any]:
+        servers = self._active_plex_servers()
+        if not servers:
+            raise ValueError("Add at least one Plex server first")
+        if server_name:
+            servers = [s for s in servers if s.name.lower() == server_name.strip().lower()]
+        elif instance_name:
+            servers = [s for s in servers if s.links_to(instance_name)]
+        if not servers:
+            raise ValueError("No matching Plex server linked to that Arr instance")
         media_type = "movie" if arr_type == "radarr" else ("show" if arr_type == "sonarr" else None)
-        client = PlexClient(self.config.plex_url, self.config.plex_token, timeout=min(self.config.request_timeout, 15))
-        sections = client.refresh_sections(media_type=media_type)
-        self._log_event("info", f"Triggered Plex library scan on: {', '.join(sections) or 'all sections'}")
-        return {"sections": sections}
+        refreshed: list[str] = []
+        for srv in servers:
+            client = PlexClient(srv.url, srv.token, timeout=min(self.config.request_timeout, 15))
+            secs = client.refresh_sections(media_type=media_type)
+            for s in secs:
+                refreshed.append(f"{srv.name}: {s}" if len(servers) > 1 else s)
+        self._log_event("info", f"Triggered Plex library scan on: {', '.join(refreshed) or 'all sections'}")
+        return {"sections": refreshed}
 
     def refresh_arr_item(self, instance_name: str, arr_path: str) -> dict[str, Any]:
         inst, client, item = self._find_arr_media(instance_name, arr_path)
@@ -1756,7 +1868,8 @@ class ScannerRunner:
             "watch_interval_seconds": self.config.watch_interval_seconds,
             "skip_startup_scan_if_cached": self.config.skip_startup_scan_if_cached,
             "plex_url": self.config.plex_url,
-            "plex_configured": bool(self.config.plex_url and self.config.plex_token),
+            "plex_servers": [p.to_public_dict() for p in self._active_plex_servers()],
+            "plex_configured": bool(self._active_plex_servers()),
             "server_timezone": datetime.now().astimezone().tzname() or "UTC",
             "log_level": self.config.log_level,
             "ignored_paths": list(self.config.ignored_paths),
@@ -1981,14 +2094,33 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                     res = runner.test_plex_connection(
                         url=str(data.get("url", "")),
                         token=str(data.get("token", "")),
+                        name=str(data.get("name", "")),
                     )
                     self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/plex/servers":
+                    data = self._read_json()
+                    srv = runner.upsert_plex_server(
+                        name=str(data.get("name", "")),
+                        url=str(data.get("url", "")),
+                        token=str(data.get("token", "")),
+                        instances=list(data.get("instances") or []),
+                        original_name=str(data.get("original_name", "")),
+                    )
+                    self._send_json(200, {"ok": True, "server": srv})
+                elif parsed.path == "/api/plex/servers/delete":
+                    data = self._read_json()
+                    runner.delete_plex_server(name=str(data.get("name", "")))
+                    self._send_json(200, {"ok": True})
                 elif parsed.path == "/api/plex/sync-check":
                     res = runner.run_plex_sync_check()
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/plex/refresh":
                     data = self._read_json()
-                    res = runner.refresh_plex_libraries(arr_type=str(data.get("arr_type", "")))
+                    res = runner.refresh_plex_libraries(
+                        arr_type=str(data.get("arr_type", "")),
+                        instance_name=str(data.get("instance", "")),
+                        server_name=str(data.get("server_name", "")),
+                    )
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/refresh-arr-item":
                     data = self._read_json()

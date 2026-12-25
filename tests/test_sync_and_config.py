@@ -747,6 +747,17 @@ def test_arr_file_health_and_plex_index_matching() -> None:
     assert idx.match_item("radarr", external_id=999999, folder_name="Unmatched Movie")[0] is False
     assert idx.match_item("sonarr", external_id="102261", folder_name="Monogatari Series")[0] is True
 
+    # Multi-Plex server linking & config persistence
+    from app.config import PlexServerConfig
+    srv_all = PlexServerConfig(name="Main Plex", url="http://plex1:32400/", token="secret-tok-1234", instances=[])
+    srv_4k = PlexServerConfig(name="4K Plex", url="http://plex2:32400", token="secret-tok-9999", instances=["radarr-4k"])
+    assert srv_all.links_to("radarr") is True
+    assert srv_all.links_to("sonarr") is True
+    assert srv_4k.links_to("radarr-4k") is True
+    assert srv_4k.links_to("sonarr") is False
+    assert srv_all.to_public_dict()["token_masked"] == "••••1234"
+    assert "secret-tok" not in str(srv_all.to_public_dict())
+
 
 
 
