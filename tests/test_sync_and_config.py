@@ -646,6 +646,16 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     )
     assert "TV show inside Movies" in warn_tv
 
+    # A movie with a standard extras folder (Featurettes) is not flagged as a TV show
+    die_hard = movies / "action" / "Die Hard (1988)"
+    (die_hard / "Featurettes").mkdir(parents=True)
+    (die_hard / "Die.Hard.1988.1080p.mkv").write_text("x", encoding="utf-8")
+    (die_hard / "Featurettes" / "making-of.mkv").write_text("x", encoding="utf-8")
+    warn_extras = _detect_misplaced_warning(
+        str(die_hard), "/movies/action/Die Hard (1988)", "Movies", "radarr", inst_radarr, None
+    )
+    assert "TV show inside Movies" not in warn_extras
+
     # Western cartoon (Ben 10) inside /tv/anime triggers category mismatch warning
     inst_sonarr = InstanceConfig(
         name="sonarr", type="sonarr", url="http://localhost:8989", api_key="k",

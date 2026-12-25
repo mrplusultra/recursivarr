@@ -239,14 +239,14 @@ def _detect_misplaced_warning(
 ) -> str:
     """Detect likely misplaced content (TV show in Movies, Movie in TV, or Anime/Western/Live-Action mismatch)."""
     import os
-    from app.scanner import is_sample_file, is_series_subfolder
+    from app.scanner import MOVIE_SUBFOLDERS, is_sample_file, is_series_subfolder
 
     has_season_dir = False
     episode_files = 0
     total_video_files = 0
     try:
         for _root, dirs, files in os.walk(local_media_dir):
-            if any(is_series_subfolder(d) for d in dirs):
+            if any(is_series_subfolder(d) and d.lower().strip() not in MOVIE_SUBFOLDERS for d in dirs):
                 has_season_dir = True
             for fname in files:
                 if not fname.lower().endswith(instance.video_extensions):

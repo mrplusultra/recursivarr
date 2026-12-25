@@ -1298,6 +1298,7 @@ UI_HTML = """<!DOCTYPE html>
             }
           }
         }
+        if (latestStatus && latestStatus.scanning) continue;
         const valid = new Set((r.items || []).filter(i => i.status === 'would_import').map(i => i.arr_path));
         for (const p of [...selectedMap[r.instance]]) {
           if (!valid.has(p)) selectedMap[r.instance].delete(p);
@@ -1497,7 +1498,7 @@ UI_HTML = """<!DOCTYPE html>
         if (anyScrolled) return;
       }
       const sig = JSON.stringify([
-        activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy,
+        activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy, latestStatus ? latestStatus.last_run_at : '',
         results.map(r => {
           const items = r.items || [];
           const last = items.length ? items[items.length - 1] : null;
@@ -1590,7 +1591,7 @@ UI_HTML = """<!DOCTYPE html>
               ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
             </div>
             ${(r.errors || []).length ? (() => {
-              const cfgInst = ((latestStatus && latestStatus.instances) || []).find(i => i.name === r.instance);
+              const cfgInst = ((latestStatus && latestStatus.instance_configs) || []).find(i => i.name === r.instance);
               const errUrl = cfgInst && cfgInst.url ? cfgInst.url.replace(/\\/+$/, '') + '/settings/mediamanagement' : '';
               return `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>${r.errors.map(esc).join('<br/>')}</div>
@@ -1877,7 +1878,7 @@ UI_HTML = """<!DOCTYPE html>
     async function saveEditConnection() {
       const fb = document.getElementById('edit-conn-feedback');
       const name = document.getElementById('edit-conn-name').value;
-      const existing = ((latestStatus && latestStatus.configured_instances) || []).find(c => c.name === name);
+      const existing = ((latestStatus && latestStatus.instance_configs) || []).find(c => c.name === name);
       const paths = existing ? (existing.paths || []) : [];
       const payload = {
         name,
@@ -2387,7 +2388,7 @@ UI_HTML = """<!DOCTYPE html>
       if (psb) psb.style.display = plexSrvs.length ? '' : 'none';
       const prb = document.getElementById('plex-refresh-btn');
       if (prb) prb.style.display = plexSrvs.length ? '' : 'none';
-      renderPlexServers(plexSrvs, status.instances || []);
+      renderPlexServers(plexSrvs, status.instance_configs || []);
 
       if (!settingsInitialized) {
         settingsInitialized = true;
@@ -3370,7 +3371,7 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     function buildLiveVerificationSummary() {
-      const configs = (latestStatus && latestStatus.instances) || [];
+      const configs = (latestStatus && latestStatus.instance_configs) || [];
       const lines = [];
       const warnings = [];
       for (const inst of configs) {
@@ -3422,7 +3423,6 @@ UI_HTML = """<!DOCTYPE html>
           return;
         }
       }
-      selectedMap = {};
       const url = libraryName ? ('/scan?library=' + encodeURIComponent(libraryName)) : '/scan';
       await fetch(url, {method: 'POST'});
       startPolling();
