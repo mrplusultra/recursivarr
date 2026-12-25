@@ -374,6 +374,7 @@ UI_HTML = """<!DOCTYPE html>
           <option value="would_import">Ready to Import</option>
           <option value="verify">Title Only — Verify</option>
           <option value="misplaced">Possible Misplaced</option>
+          <option value="extras">Extras / Specials</option>
           <option value="skipped">Needs Match (Skipped)</option>
           <option value="already_in_arr">Already in Arr</option>
           <option value="imported">Imported</option>
@@ -1252,6 +1253,7 @@ UI_HTML = """<!DOCTYPE html>
       if (status === 'imported') return '<span class="pill green">Imported</span>';
       if (status === 'would_import') return '<span class="pill amber">Ready (Dry Run)</span>';
       if (status === 'already_in_arr') return '<span class="pill muted">Already in Arr</span>';
+      if (status === 'extras') return '<span class="pill" style="background:rgba(167,139,250,0.16);color:#c4b5fd;border:1px solid rgba(167,139,250,0.35);">Extras / Specials</span>';
       return '<span class="pill red">Needs Match</span>';
     }
 
@@ -1339,7 +1341,7 @@ UI_HTML = """<!DOCTYPE html>
         ].join(' ').toLowerCase();
         return hay.includes(query);
       });
-      const statusRank = { would_import: 0, skipped: 1, imported: 2, already_in_arr: 3 };
+      const statusRank = { would_import: 0, skipped: 1, extras: 2, imported: 3, already_in_arr: 4 };
       const titleOf = x => String(x.title || x.folder_name || '').toLowerCase();
       filtered.sort((a, b) => {
         if (sortBy === 'status_first') {
@@ -1416,7 +1418,7 @@ UI_HTML = """<!DOCTYPE html>
       }
 
       // Compute quick status counts across currently selected Arr & Library filters
-      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, misplaced: 0, skipped: 0, already_in_arr: 0 };
+      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, misplaced: 0, extras: 0, skipped: 0, already_in_arr: 0 };
       for (const r of results) {
         if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
         for (const it of (r.items || [])) {
@@ -1424,6 +1426,7 @@ UI_HTML = """<!DOCTYPE html>
           counts.all++;
           if (it.status === 'would_import') { counts.would_import++; counts.missing++; }
           if (it.status === 'skipped') { counts.skipped++; counts.missing++; }
+          if (it.status === 'extras') { counts.extras++; }
           if (it.status === 'already_in_arr') counts.already_in_arr++;
           if (it.match_confidence === 'title_only') counts.verify++;
           if (it.misplaced_warning) counts.misplaced++;
@@ -1435,6 +1438,7 @@ UI_HTML = """<!DOCTYPE html>
           ['missing', `Not in Arr (${counts.missing})`],
           ['would_import', `Ready to Import (${counts.would_import})`],
           ['skipped', `Needs Match (${counts.skipped})`],
+          ...(counts.extras > 0 ? [['extras', `Extras / Specials (${counts.extras})`]] : []),
           ['verify', `Verify (${counts.verify})`],
           ...(counts.misplaced > 0 ? [['misplaced', `Misplaced (${counts.misplaced})`]] : []),
           ['already_in_arr', `Already in Arr (${counts.already_in_arr})`],
@@ -1453,6 +1457,7 @@ UI_HTML = """<!DOCTYPE html>
 
         const readyCount = items.filter(i => i.status === 'would_import').length;
         const filteredReadyCount = filtered.filter(i => i.status === 'would_import').length;
+        const pureExtrasCount = filtered.filter(i => i.status === 'extras' && i.extras_kind === 'extras_bonus').length;
         const selSet = selectedMap[r.instance] || new Set();
         const badge = r.arr_type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
         const modeLabel = r.mode === 'direct_import' ? 'Direct Import (0 extra roots)' : 'Register Subfolder Roots';
@@ -1461,6 +1466,7 @@ UI_HTML = """<!DOCTYPE html>
           <div class="panel-header">
             <div class="panel-title">${badge} ${esc(r.instance)} <span style="color:var(--muted);font-weight:400;font-size:12px;">${modeLabel}</span></div>
             <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap;">
+              ${pureExtrasCount > 0 ? `<button class="sm" onclick="ignorePureExtrasForInstance('${esc(r.instance)}')">Ignore Pure Extras (${pureExtrasCount})</button>` : ''}
               ${filteredReadyCount > 0 ? `<button class="sm primary" onclick="selectFilteredForInstance('${esc(r.instance)}')">Select Filtered (${filteredReadyCount})</button>` : ''}
               ${readyCount > 0 ? `
                 <button class="sm" onclick="selectAllForInstance('${esc(r.instance)}', true)">Select All (${readyCount})</button>
@@ -1520,11 +1526,13 @@ UI_HTML = """<!DOCTYPE html>
                         <strong>${esc(it.title || it.folder_name)}</strong>
                         ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
                         ${confBadge}
+                        ${it.status === 'extras' && it.extras_kind === 'special_episodes' ? '<span class="pill amber" style="font-size:10px;">Possible Special Episodes</span>' : ''}
+                        ${it.status === 'extras' && it.extras_kind === 'extras_bonus' ? '<span class="pill muted" style="font-size:10px;">Bonus / Menus / NCOP</span>' : ''}
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
                         ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">${searchBtnLabel}</button>` : ''}
                       </div>
                       ${it.misplaced_warning ? `<div style="font-size:11px;color:#f5b942;margin-top:3px;">&#9888; ${esc(it.misplaced_warning)} <button class="sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button></div>` : ''}
-                      ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
+                      ${it.reason ? `<div style="font-size:11px;color:${it.status === 'extras' ? (it.extras_kind === 'special_episodes' ? '#f5b942' : 'var(--muted)') : '#f58a7e'};margin-top:3px;">${esc(it.reason)}</div>` : ''}
                       ${showFixControls && !isMultiMovieWarn ? `
                         <div class="fix-inline" style="flex-wrap:wrap;">
                           ${cands.length ? `<select id="${candSelId}" style="font-size:12px;padding:4px 6px;max-width:240px;" onchange="if(this.value) document.getElementById('${fixId}').value = this.value;">
@@ -2189,6 +2197,22 @@ UI_HTML = """<!DOCTYPE html>
       const data = await resp.json();
       if (!data.ok) alert(data.error || 'Could not remove item');
       else await refreshStatus();
+    }
+
+    async function ignorePureExtrasForInstance(instanceName) {
+      const r = (latestStatus?.last_results || []).find(x => x.instance === instanceName);
+      if (!r) return;
+      const targets = getFilteredItemsForResult(r).filter(i => i.status === 'extras' && i.extras_kind === 'extras_bonus');
+      if (!targets.length) return;
+      if (!confirm(`Ignore ${targets.length} pure extras/menus/NCOP folder(s) in ${instanceName.toUpperCase()}? (Any folders flagged with possible special episodes will NOT be ignored.)`)) return;
+      for (const it of targets) {
+        await fetch('/api/ignore-item', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ instance: instanceName, arr_path: it.arr_path }),
+        });
+      }
+      await refreshStatus();
     }
 
     async function ignoreSingleItem(instName, arrPath) {

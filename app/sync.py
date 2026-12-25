@@ -140,6 +140,66 @@ def _detect_quality(names: list[str]) -> str:
 
 
 _EPISODE_FILE_RE = re.compile(r"\b(?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{2})\b", re.IGNORECASE)
+_EXTRAS_DIR_RE = re.compile(
+    r"(?:^|\b)(?:extras?|blu-?ray\s+(?:extras?|menus?)|bd\s+(?:extras?|menu'?s?)|menus?|"
+    r"no-?credit\s+(?:openings?|endings?)|creditless|ncop|nced|clean\s+(?:op|ed)|"
+    r"featurettes?|bonus(?:\s+features?)?|special\s+features?|behind\s+the\s+scenes|"
+    r"deleted\s+scenes|interviews?|trailers?|promos?|pv|cm|soundtrack|ost|scans|artbook)(?:\b|$)",
+    re.IGNORECASE,
+)
+_SPECIAL_EP_RE = re.compile(
+    r"(?:\bs00e\d{1,3}\b|\bova\s*\d*\b|\boad\s*\d*\b|\bspecial\s*\d*\b|\bsp\s*\d+\b|"
+    r"\bpicture\s+drama\b|\bmini\s+episode\b|\bomake\b|\brecap\b|\bepisode\s*0\b)",
+    re.IGNORECASE,
+)
+_PURE_MENU_NC_RE = re.compile(
+    r"(?:blu-?ray\s+menus?|bd\s+menu'?s?|\bmenus?\b|no-?credit|creditless|\bncop\b|\bnced\b|"
+    r"clean\s+(?:op|ed)|trailers?|promos?|\bpv\b|\bcm\b)",
+    re.IGNORECASE,
+)
+
+
+def _classify_extras_folder(
+    local_media_dir: str,
+    arr_media_path: str,
+    scan_root: str,
+    folder_name: str,
+) -> tuple[str, str] | None:
+    """Detect TV/Movie extras, menus, NCOP/NCED, and bonus folders and check for special episodes."""
+    import os
+    from app.config import DEFAULT_VIDEO_EXTS
+
+    rel = arr_media_path[len(scan_root.rstrip("/")):].strip("/") if arr_media_path.startswith(scan_root.rstrip("/")) else arr_media_path
+    parts = [p for p in rel.split("/") if p]
+    if not any(_EXTRAS_DIR_RE.search(p) for p in parts):
+        return None
+
+    special_hits: list[str] = []
+    if _SPECIAL_EP_RE.search(folder_name):
+        special_hits.append(folder_name)
+    try:
+        for fn in sorted(os.listdir(local_media_dir)):
+            full = os.path.join(local_media_dir, fn)
+            if not os.path.isfile(full):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in DEFAULT_VIDEO_EXTS:
+                continue
+            if _SPECIAL_EP_RE.search(fn):
+                special_hits.append(fn)
+    except OSError:
+        pass
+
+    if special_hits and not _PURE_MENU_NC_RE.search(folder_name):
+        sample = special_hits[0]
+        return (
+            "special_episodes",
+            f"Contains possible special episodes / OVAs (e.g. '{sample}') — move to Season 00 / Specials or Ignore.",
+        )
+    return (
+        "extras_bonus",
+        "Blu-ray extras, menus, or NCOP/NCED (no special episodes detected) — safe to Ignore.",
+    )
 
 
 def _detect_misplaced_warning(
@@ -905,6 +965,37 @@ def _auto_import_media(
                         }
                     )
                     continue
+
+            extras_info = _classify_extras_folder(
+                local_media_dir=local_media_dir,
+                arr_media_path=arr_media_path,
+                scan_root=arr_root,
+                folder_name=folder_name,
+            )
+            if extras_info is not None:
+                extras_kind, extras_hint = extras_info
+                logger.info("[%s] Classified extras/specials folder '%s' (%s)", instance.name, arr_media_path, extras_kind)
+                summary.skipped_media.append(arr_media_path)
+                summary.items.append(
+                    {
+                        "folder_name": folder_name, "library": library_label, **media_meta,
+                        "arr_path": arr_media_path,
+                        "root_folder": arr_root,
+                        "depth": depth,
+                        "title": folder_name,
+                        "year": None,
+                        "external_id": None,
+                        "id_key": id_key,
+                        "tags": item_tags,
+                        "match_confidence": "",
+                        "candidates": [],
+                        "extras_kind": extras_kind,
+                        "extras_hint": extras_hint,
+                        "reason": extras_hint,
+                        "status": "extras",
+                    }
+                )
+                continue
 
             try:
                 match, match_conf, skip_reason, candidates = _lookup_folder(client, folder_name, instance.type)
