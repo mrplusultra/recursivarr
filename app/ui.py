@@ -376,6 +376,9 @@ UI_HTML = """<!DOCTYPE html>
           <option value="would_import">Ready to Import</option>
           <option value="verify">Title Only — Verify</option>
           <option value="misplaced">Possible Misplaced</option>
+          <option value="arr_missing_files">Arr: 0 Files Detected</option>
+          <option value="missing_in_plex">Missing in Plex</option>
+          <option value="in_plex_not_arr">In Plex, Not in Arr</option>
           <option value="extras">Extras / Specials</option>
           <option value="skipped">Needs Match (Skipped)</option>
           <option value="already_in_arr">Already in Arr</option>
@@ -670,6 +673,34 @@ UI_HTML = """<!DOCTYPE html>
             <label class="checkbox-row"><input id="set-dryrun" type="checkbox" /> Default scheduled scans to Dry Run (safe preview mode — nothing written automatically)</label>
           </div>
           <button class="primary" onclick="saveSettings()">Save Schedule &amp; Settings</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Plex Sync Verification (Optional)</div>
+          <span id="plex-status-pill" style="font-size:12px;color:var(--muted);">Not connected</span>
+        </div>
+        <div class="panel-body">
+          <div id="plex-feedback"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Plex Server URL</label>
+              <input id="set-plex-url" type="text" placeholder="http://YOUR-SERVER-IP:32400" />
+            </div>
+            <div class="field">
+              <label>X-Plex-Token (leave blank to keep saved)</label>
+              <input id="set-plex-token" type="password" placeholder="Your X-Plex-Token" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" onclick="testPlexConnection()">Test Connection</button>
+            <button type="button" class="primary" onclick="savePlexSettings()">Save Plex Settings</button>
+            <button type="button" id="plex-sync-btn" style="display:none;" onclick="runPlexSyncCheck()">Run Plex Sync Check Now</button>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:8px;">
+            When connected, Recursivarr cross-checks your Plex libraries to show <strong>Plex &#10003;</strong> / <strong>Not in Plex</strong> badges and adds <strong>Missing in Plex</strong> &amp; <strong>In Plex, Not in Arr</strong> filter pills.
+          </div>
         </div>
       </div>
 
@@ -1377,6 +1408,12 @@ UI_HTML = """<!DOCTYPE html>
           if (it.match_confidence !== 'title_only') return false;
         } else if (statusFilter === 'misplaced') {
           if (!it.misplaced_warning) return false;
+        } else if (statusFilter === 'arr_missing_files') {
+          if (it.arr_file_status !== 'missing_files') return false;
+        } else if (statusFilter === 'missing_in_plex') {
+          if (it.in_plex !== false) return false;
+        } else if (statusFilter === 'in_plex_not_arr') {
+          if (!(it.in_plex === true && (it.status === 'would_import' || it.status === 'skipped'))) return false;
         } else if (statusFilter !== 'all' && it.status !== statusFilter) {
           return false;
         }
@@ -1465,7 +1502,7 @@ UI_HTML = """<!DOCTYPE html>
       }
 
       // Compute quick status counts across currently selected Arr & Library filters
-      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, misplaced: 0, extras: 0, skipped: 0, already_in_arr: 0 };
+      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, misplaced: 0, arr_missing_files: 0, missing_in_plex: 0, in_plex_not_arr: 0, extras: 0, skipped: 0, already_in_arr: 0 };
       for (const r of results) {
         if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
         for (const it of (r.items || [])) {
@@ -1477,6 +1514,9 @@ UI_HTML = """<!DOCTYPE html>
           if (it.status === 'already_in_arr') counts.already_in_arr++;
           if (it.match_confidence === 'title_only') counts.verify++;
           if (it.misplaced_warning) counts.misplaced++;
+          if (it.arr_file_status === 'missing_files') counts.arr_missing_files++;
+          if (it.in_plex === false) counts.missing_in_plex++;
+          if (it.in_plex === true && (it.status === 'would_import' || it.status === 'skipped')) counts.in_plex_not_arr++;
         }
       }
       if (pillsEl) {
@@ -1485,6 +1525,9 @@ UI_HTML = """<!DOCTYPE html>
           ['missing', `Not in Arr (${counts.missing})`],
           ['would_import', `Ready to Import (${counts.would_import})`],
           ['skipped', `Needs Match (${counts.skipped})`],
+          ...(counts.arr_missing_files > 0 ? [['arr_missing_files', `Arr 0 Files (${counts.arr_missing_files})`]] : []),
+          ...(counts.missing_in_plex > 0 ? [['missing_in_plex', `Missing in Plex (${counts.missing_in_plex})`]] : []),
+          ...(counts.in_plex_not_arr > 0 ? [['in_plex_not_arr', `In Plex, Not in Arr (${counts.in_plex_not_arr})`]] : []),
           ...(counts.extras > 0 ? [['extras', `Extras / Specials (${counts.extras})`]] : []),
           ['verify', `Verify (${counts.verify})`],
           ...(counts.misplaced > 0 ? [['misplaced', `Misplaced (${counts.misplaced})`]] : []),
@@ -1575,6 +1618,10 @@ UI_HTML = """<!DOCTYPE html>
                         ${confBadge}
                         ${it.status === 'extras' && it.extras_kind === 'special_episodes' ? '<span class="pill amber" style="font-size:10px;">Possible Special Episodes</span>' : ''}
                         ${it.status === 'extras' && it.extras_kind === 'extras_bonus' ? '<span class="pill muted" style="font-size:10px;">Bonus / Menus / NCOP</span>' : ''}
+                        ${it.arr_file_status === 'missing_files' ? `<span class="pill red" style="font-size:10px;" title="Tracked in Arr but 0 files detected on disk">${esc(it.arr_file_label || '0 files in Arr')}</span><button class="sm" style="padding:1px 6px;font-size:10px;" onclick="refreshArrItem('${esc(r.instance)}', '${esc(it.arr_path)}', this)">Refresh Arr</button>` : ''}
+                        ${it.arr_file_status === 'ok' && it.arr_file_label ? `<span class="pill green" style="font-size:10px;">${esc(it.arr_file_label)}</span>` : ''}
+                        ${it.in_plex === true ? `<span class="pill" style="font-size:10px;background:rgba(229,160,13,0.16);color:#f5c542;border:1px solid rgba(229,160,13,0.35);" title="Verified in Plex${it.plex_title ? ': ' + esc(it.plex_title) : ''}">Plex &#10003;</span>` : ''}
+                        ${it.in_plex === false ? '<span class="pill muted" style="font-size:10px;" title="Not found in Plex libraries">Not in Plex</span>' : ''}
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
                         ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">${searchBtnLabel}</button>` : ''}
                       </div>
@@ -2313,6 +2360,12 @@ UI_HTML = """<!DOCTYPE html>
       }
       const tzLbl = document.getElementById('sched-tz-label');
       if (tzLbl && status.server_timezone) tzLbl.textContent = status.server_timezone;
+      const pp = document.getElementById('plex-status-pill');
+      if (pp) pp.innerHTML = status.plex_configured ? `<span style="color:var(--green);">Connected (${esc(status.plex_url)})</span>` : 'Not connected';
+      const psb = document.getElementById('plex-sync-btn');
+      if (psb) psb.style.display = status.plex_configured ? '' : 'none';
+      const pu = document.getElementById('set-plex-url');
+      if (pu && !settingsInitialized) pu.value = status.plex_url || '';
 
       if (!settingsInitialized) {
         settingsInitialized = true;
@@ -2353,6 +2406,70 @@ UI_HTML = """<!DOCTYPE html>
           ${ignored.map(p => `<tr><td class="mono">${esc(p)}</td><td><button class="sm" onclick="restoreIgnoredPath('${esc(p)}')">Restore</button></td></tr>`).join('')}
         </tbody>
       </table>`;
+    }
+
+    async function refreshArrItem(instanceName, arrPath, btn) {
+      if (btn) { btn.disabled = true; btn.textContent = 'Refreshing...'; }
+      try {
+        const resp = await fetch('/api/refresh-arr-item', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ instance: instanceName, arr_path: arrPath }),
+        });
+        const data = await resp.json();
+        if (btn) btn.textContent = data.ok ? 'Queued ✓' : 'Failed';
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Refresh Arr'; }
+      }
+    }
+
+    async function testPlexConnection() {
+      const fb = document.getElementById('plex-feedback');
+      fb.innerHTML = '<div class="notice">Testing Plex connection...</div>';
+      const resp = await fetch('/api/plex/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          url: document.getElementById('set-plex-url').value.trim(),
+          token: document.getElementById('set-plex-token').value.trim(),
+        }),
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        const libs = (data.sections || []).map(s => `${s.title} (${s.type})`).join(', ');
+        fb.innerHTML = `<div class="notice ok">Connected to <strong>${esc(data.server_name)}</strong> — libraries: ${esc(libs || 'none')}</div>`;
+      } else {
+        fb.innerHTML = `<div class="notice err">Plex test failed: ${esc(data.error || 'Unknown error')}</div>`;
+      }
+    }
+
+    async function savePlexSettings() {
+      const fb = document.getElementById('plex-feedback');
+      const url = document.getElementById('set-plex-url').value.trim();
+      const token = document.getElementById('set-plex-token').value.trim();
+      const resp = await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ plex_url: url, ...(token ? { plex_token: token } : {}), clear_plex: !url }),
+      });
+      const data = await resp.json();
+      fb.innerHTML = data.ok
+        ? '<div class="notice ok">Plex settings saved. Click <strong>Run Plex Sync Check Now</strong> to verify your library.</div>'
+        : `<div class="notice err">Error: ${esc(data.error || 'Save failed')}</div>`;
+      await refreshStatus();
+    }
+
+    async function runPlexSyncCheck() {
+      const fb = document.getElementById('plex-feedback');
+      fb.innerHTML = '<div class="notice">Cross-checking Plex libraries against your scan results...</div>';
+      const resp = await fetch('/api/plex/sync-check', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+      const data = await resp.json();
+      if (data.ok) {
+        fb.innerHTML = `<div class="notice ok">Plex check complete (<strong>${esc(data.server_name)}</strong>): <strong>${data.matched}</strong> verified in Plex, <strong>${data.missing}</strong> not found in Plex.</div>`;
+        await refreshStatus();
+      } else {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'Sync check failed')}</div>`;
+      }
     }
 
     async function saveSettings() {

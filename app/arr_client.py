@@ -258,6 +258,14 @@ class ArrClient:
             json_body=payload,
         )
 
+    def refresh_media(self, media_id: int) -> dict[str, Any]:
+        """Trigger RefreshMovie / RefreshSeries & disk rescan in Radarr/Sonarr."""
+        if self.arr_type == "radarr":
+            body: dict[str, Any] = {"name": "RefreshMovie", "movieIds": [media_id]}
+        else:
+            body = {"name": "RefreshSeries", "seriesId": media_id}
+        return self._request("POST", "command", json_body=body)
+
     def get_rename_preview(self, media_id: int) -> list[dict[str, Any]]:
         """Preview native Radarr/Sonarr file renames using the user's configured Arr naming rules."""
         param_key = "movieId" if self.arr_type == "radarr" else "seriesId"

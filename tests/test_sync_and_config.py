@@ -712,6 +712,43 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     assert '.join("\n")' not in UI_HTML
 
 
+def test_arr_file_health_and_plex_index_matching() -> None:
+    from app.plex_client import PlexIndex
+    from app.sync import _extract_arr_file_health
+
+    radarr_ok = _extract_arr_file_health({"id": 10, "hasFile": True}, "radarr")
+    assert radarr_ok["arr_file_status"] == "ok"
+    assert radarr_ok["arr_files_detected"] == 1
+
+    radarr_missing = _extract_arr_file_health({"id": 11, "hasFile": False}, "radarr")
+    assert radarr_missing["arr_file_status"] == "missing_files"
+    assert radarr_missing["arr_file_label"] == "0 files in Radarr"
+
+    sonarr_ok = _extract_arr_file_health(
+        {"id": 20, "statistics": {"episodeFileCount": 12, "episodeCount": 12}}, "sonarr"
+    )
+    assert sonarr_ok["arr_file_status"] == "ok"
+    assert sonarr_ok["arr_file_label"] == "12/12 eps"
+
+    sonarr_missing = _extract_arr_file_health(
+        {"id": 21, "statistics": {"episodeFileCount": 0, "episodeCount": 24}}, "sonarr"
+    )
+    assert sonarr_missing["arr_file_status"] == "missing_files"
+    assert sonarr_missing["arr_file_label"] == "0 files in Sonarr"
+
+    idx = PlexIndex(
+        server_name="Unraid Plex",
+        movies_by_tmdb={"299534": "Avengers: Endgame"},
+        shows_by_tvdb={"102261": "Monogatari"},
+        movies_by_folder={"the matrix 1999": "The Matrix"},
+    )
+    assert idx.match_item("radarr", external_id=299534, folder_name="Endgame")[0] is True
+    assert idx.match_item("radarr", external_id=None, folder_name="The Matrix (1999)")[0] is True
+    assert idx.match_item("radarr", external_id=999999, folder_name="Unmatched Movie")[0] is False
+    assert idx.match_item("sonarr", external_id="102261", folder_name="Monogatari Series")[0] is True
+
+
+
 
 
 

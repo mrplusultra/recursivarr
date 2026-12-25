@@ -202,6 +202,33 @@ def _classify_extras_folder(
     )
 
 
+def _extract_arr_file_health(existing_obj: dict[str, Any] | None, arr_type: str) -> dict[str, Any]:
+    """Check whether Radarr/Sonarr actually sees video files on disk for a tracked item."""
+    if not existing_obj:
+        return {}
+    out: dict[str, Any] = {}
+    if existing_obj.get("id") is not None:
+        out["arr_media_id"] = existing_obj.get("id")
+    if arr_type == "radarr":
+        if "hasFile" in existing_obj or "movieFile" in existing_obj:
+            has_file = bool(existing_obj.get("hasFile") or existing_obj.get("movieFile"))
+            out["arr_files_detected"] = 1 if has_file else 0
+            out["arr_file_status"] = "ok" if has_file else "missing_files"
+            out["arr_file_label"] = "File detected" if has_file else "0 files in Radarr"
+    else:
+        stats = existing_obj.get("statistics")
+        if isinstance(stats, dict) and "episodeFileCount" in stats:
+            ep_files = int(stats.get("episodeFileCount") or 0)
+            ep_total = int(stats.get("episodeCount") or stats.get("totalEpisodeCount") or 0)
+            out["arr_files_detected"] = ep_files
+            out["arr_total_episodes"] = ep_total
+            out["arr_file_status"] = "ok" if ep_files > 0 else "missing_files"
+            out["arr_file_label"] = (
+                f"{ep_files}/{ep_total} eps" if ep_total > 0 else f"{ep_files} eps"
+            ) if ep_files > 0 else "0 files in Sonarr"
+    return out
+
+
 def _detect_misplaced_warning(
     local_media_dir: str,
     arr_media_path: str,
@@ -923,10 +950,12 @@ def _auto_import_media(
 
             if arr_media_path in existing_by_media_path:
                 existing_obj = existing_by_media_path[arr_media_path]
+                file_health = _extract_arr_file_health(existing_obj, instance.type)
                 summary.already_in_arr.append(arr_media_path)
                 summary.items.append(
                     {
                         "folder_name": folder_name, "library": library_label, **media_meta,
+                        **file_health,
                         "arr_path": arr_media_path,
                         "root_folder": arr_root,
                         "depth": depth,

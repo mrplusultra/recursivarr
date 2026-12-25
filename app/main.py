@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app import __version__
 from app.arr_client import ArrClient
+from app.plex_client import PlexClient
 from app.config import (
     AppConfig,
     DEFAULT_EXCLUDE_DIRS,
@@ -532,9 +533,11 @@ class ScannerRunner:
                     else:
                         merged.append(prev)
                 merged.extend(by_name.values())
+                self._annotate_with_plex(merged)
                 self.last_results = merged
                 self._save_scan_cache()
                 return merged
+            self._annotate_with_plex(results)
             self.last_results = results
             self._save_scan_cache()
             return results
@@ -1116,6 +1119,60 @@ class ScannerRunner:
                 return pm_sp + ap[len(pm_ap):]
         return ap
 
+    def _annotate_with_plex(self, results: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not self.config.plex_url or not self.config.plex_token:
+            return None
+        try:
+            client = PlexClient(self.config.plex_url, self.config.plex_token, timeout=min(self.config.request_timeout, 20))
+            idx = client.build_index()
+        except Exception as exc:
+            logger.warning("Plex sync check skipped: %s", exc)
+            return {"error": str(exc)}
+        matched = 0
+        missing = 0
+        for r in results:
+            arr_type = r.get("arr_type", "radarr")
+            for it in (r.get("items") or []):
+                if it.get("status") == "extras":
+                    continue
+                ok, ptitle = idx.match_item(
+                    arr_type=arr_type,
+                    external_id=it.get("external_id"),
+                    folder_name=str(it.get("folder_name", "")),
+                    title=it.get("title"),
+                )
+                it["in_plex"] = ok
+                it["plex_title"] = ptitle
+                if ok:
+                    matched += 1
+                else:
+                    missing += 1
+        return {"server_name": idx.server_name, "matched": matched, "missing": missing, "sections": idx.sections}
+
+    def test_plex_connection(self, url: str = "", token: str = "") -> dict[str, Any]:
+        u = (url or self.config.plex_url or "").strip()
+        t = (token or self.config.plex_token or "").strip()
+        if not u or not t:
+            raise ValueError("Plex URL and X-Plex-Token are required")
+        client = PlexClient(u, t, timeout=min(self.config.request_timeout, 15))
+        return client.test_connection()
+
+    def run_plex_sync_check(self) -> dict[str, Any]:
+        if not self.config.plex_url or not self.config.plex_token:
+            raise ValueError("Configure Plex URL and X-Plex-Token first")
+        res = self._annotate_with_plex(self.last_results)
+        if not res or res.get("error"):
+            raise ValueError((res or {}).get("error", "Plex sync check failed"))
+        self._save_scan_cache()
+        self._log_event("info", f"Plex sync check ({res['server_name']}): {res['matched']} in Plex, {res['missing']} missing")
+        return res
+
+    def refresh_arr_item(self, instance_name: str, arr_path: str) -> dict[str, Any]:
+        inst, client, item = self._find_arr_media(instance_name, arr_path)
+        client.refresh_media(int(item["id"]))
+        self._log_event("info", f"[{inst.name}] Triggered Refresh & Disk Scan for '{item.get('title')}'")
+        return {"refreshed": True, "title": item.get("title"), "media_id": item.get("id")}
+
     def _find_arr_media(self, instance_name: str, arr_path: str) -> tuple[InstanceConfig, ArrClient, dict[str, Any]]:
         inst = next(
             (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
@@ -1616,6 +1673,13 @@ class ScannerRunner:
             self.config.watch_interval_seconds = max(15, int(data["watch_interval_seconds"] or 60))
         if "skip_startup_scan_if_cached" in data:
             self.config.skip_startup_scan_if_cached = bool(data["skip_startup_scan_if_cached"])
+        if "plex_url" in data:
+            self.config.plex_url = str(data["plex_url"] or "").strip().rstrip("/")
+        if "plex_token" in data and str(data["plex_token"] or "").strip():
+            self.config.plex_token = str(data["plex_token"]).strip()
+        if data.get("clear_plex"):
+            self.config.plex_url = ""
+            self.config.plex_token = ""
 
         nxt = self._compute_next_run()
         self.next_run_at = nxt.isoformat() if nxt else None
@@ -1682,6 +1746,8 @@ class ScannerRunner:
             "watch_new_content": self.config.watch_new_content,
             "watch_interval_seconds": self.config.watch_interval_seconds,
             "skip_startup_scan_if_cached": self.config.skip_startup_scan_if_cached,
+            "plex_url": self.config.plex_url,
+            "plex_configured": bool(self.config.plex_url and self.config.plex_token),
             "server_timezone": datetime.now().astimezone().tzname() or "UTC",
             "log_level": self.config.log_level,
             "ignored_paths": list(self.config.ignored_paths),
@@ -1900,6 +1966,23 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                 elif parsed.path == "/api/verify-library":
                     data = self._read_json()
                     res = runner.verify_library(data)
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/plex/test":
+                    data = self._read_json()
+                    res = runner.test_plex_connection(
+                        url=str(data.get("url", "")),
+                        token=str(data.get("token", "")),
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/plex/sync-check":
+                    res = runner.run_plex_sync_check()
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/refresh-arr-item":
+                    data = self._read_json()
+                    res = runner.refresh_arr_item(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                    )
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/rewrite-arr-paths":
                     data = self._read_json()

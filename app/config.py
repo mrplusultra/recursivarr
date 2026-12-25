@@ -185,6 +185,8 @@ class AppConfig:
     watch_new_content: bool = False
     watch_interval_seconds: int = 60
     skip_startup_scan_if_cached: bool = True
+    plex_url: str = ""
+    plex_token: str = ""
 
 
 def _parse_bool(value: str | bool | None, default: bool = False) -> bool:
@@ -363,6 +365,8 @@ def load_config(config_file: str | None = None) -> AppConfig:
     watch_new_content = _parse_bool(global_cfg.get("watch_new_content"), default=False)
     watch_interval_seconds = max(15, int(global_cfg.get("watch_interval_seconds", 60)))
     skip_startup_scan_if_cached = _parse_bool(global_cfg.get("skip_startup_scan_if_cached"), default=True)
+    plex_url = str(os.environ.get("PLEX_URL", global_cfg.get("plex_url", "")) or "").strip().rstrip("/")
+    plex_token = str(os.environ.get("PLEX_TOKEN", global_cfg.get("plex_token", "")) or "").strip()
 
     return AppConfig(
         instances=instances,
@@ -380,6 +384,8 @@ def load_config(config_file: str | None = None) -> AppConfig:
         watch_new_content=watch_new_content,
         watch_interval_seconds=watch_interval_seconds,
         skip_startup_scan_if_cached=skip_startup_scan_if_cached,
+        plex_url=plex_url,
+        plex_token=plex_token,
     )
 
 
@@ -403,6 +409,8 @@ def save_config(config: AppConfig, config_file: str | None = None) -> Path:
             "watch_new_content": config.watch_new_content,
             "watch_interval_seconds": config.watch_interval_seconds,
             "skip_startup_scan_if_cached": config.skip_startup_scan_if_cached,
+            "plex_url": config.plex_url,
+            "plex_token": config.plex_token,
         },
         "instances": [inst.to_yaml_dict() for inst in config.instances],
     }
