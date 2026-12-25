@@ -3035,6 +3035,7 @@ UI_HTML = """<!DOCTYPE html>
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
               instance: lib.app || app.name || '',
+              type: app.type || '',
               url: app.url || '',
               api_key: app.api_key || '',
               scan_path: lib.scan_path || '',

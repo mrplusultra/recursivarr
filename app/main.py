@@ -550,6 +550,7 @@ class ScannerRunner:
         inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
         arr_url = str(data.get("url", "")).strip() or (inst.url if inst else "")
         arr_key = str(data.get("api_key", "")).strip() or (inst.api_key if inst else "")
+        arr_type = str(data.get("type", "")).strip().lower() or (inst.type if inst else ("sonarr" if "sonarr" in instance_name.lower() else "radarr"))
         label = (inst.name if inst else instance_name or "ARR").upper()
         if not arr_url or not arr_key:
             raise ValueError(f"Instance '{instance_name}' not found and no URL/API key provided")
@@ -580,7 +581,7 @@ class ScannerRunner:
         suggested_root = ""
         suggested_arr_path = ""
         try:
-            client = ArrClient(arr_url, arr_key, timeout=min(self.config.request_timeout, 15))
+            client = ArrClient(arr_url, arr_key, arr_type, timeout=min(self.config.request_timeout, 15))
             rfs = client.get_root_folders()
             arr_roots = [str(r.get("path", "")).rstrip("/") for r in rfs if r.get("path")]
             if rf in arr_roots:
