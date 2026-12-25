@@ -285,7 +285,7 @@ UI_HTML = """<!DOCTYPE html>
     <div class="actions">
       <span id="mode-pill" class="pill muted">Loading...</span>
       <button onclick="openSetupWizard()">Setup Wizard</button>
-      <button id="btn-dry" onclick="triggerDryRun()">Dry Run Scan</button>
+      <button id="btn-scan" onclick="triggerScan()">Scan Now</button>
       <button id="btn-import-sel" class="primary" onclick="openImportModal()" disabled>Import Selected (0)</button>
     </div>
   </header>
@@ -427,7 +427,7 @@ UI_HTML = """<!DOCTYPE html>
               </div>
             </div>
             <div>
-              <button class="primary" onclick="addLibrary()">+ Add Library &amp; Dry Run</button>
+              <button class="primary" onclick="addLibrary()">+ Add Library &amp; Scan</button>
             </div>
           </div>
           <div id="libraries-list"></div>
@@ -1243,7 +1243,7 @@ UI_HTML = """<!DOCTYPE html>
       if (!results.length) {
         document.getElementById('search-count').textContent = '';
         if (pillsEl) pillsEl.innerHTML = '';
-        el.innerHTML = '<div class="empty">No scan results yet. Add a connection or click Dry Run Scan.</div>';
+        el.innerHTML = '<div class="empty">No scan results yet. Add a connection or click Scan Now.</div>';
         return;
       }
 
@@ -2320,9 +2320,9 @@ UI_HTML = """<!DOCTYPE html>
       startPolling();
     }
 
-    async function triggerDryRun() {
+    async function triggerScan() {
       selectedMap = {};
-      await fetch('/scan?dry_run=true', {method: 'POST'});
+      await fetch('/scan', {method: 'POST'});
       startPolling();
     }
 

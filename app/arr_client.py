@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 import requests
@@ -56,13 +57,28 @@ class ArrClient:
         json_body: dict[str, Any] | None = None,
     ) -> Any:
         url = f"{self.base_url}/api/v3/{endpoint.lstrip('/')}"
-        resp = self.session.request(
-            method=method,
-            url=url,
-            params=params,
-            json=json_body,
-            timeout=self.timeout,
-        )
+        retry_statuses = {429, 502, 503, 504}
+        resp = None
+        for attempt in range(4):
+            resp = self.session.request(
+                method=method,
+                url=url,
+                params=params,
+                json=json_body,
+                timeout=self.timeout,
+            )
+            if resp.status_code not in retry_statuses or attempt == 3:
+                break
+            delay = min(1.0 * (2 ** attempt), 6.0)
+            logger.warning(
+                "Transient HTTP %s from %s (attempt %d/4) — retrying in %.1fs",
+                resp.status_code,
+                url,
+                attempt + 1,
+                delay,
+            )
+            time.sleep(delay)
+        assert resp is not None
         if resp.status_code >= 400:
             detail = ""
             try:
