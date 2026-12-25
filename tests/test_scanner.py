@@ -89,3 +89,21 @@ def test_to_arr_path_translation() -> None:
         to_arr_path("/scan/movies/Marvel Collection", "/scan/movies", "/data/movies")
         == "/data/movies/Marvel Collection"
     )
+
+
+def test_numbered_seasons_and_multi_arc_shows(tmp_path: Path) -> None:
+    tv = tmp_path / "tv"
+    # Numbered season folders like "01. Season 1 (2001)"
+    _touch(tv / "Western" / "The ZETA Project" / "01. Season 1 (2001)" / "ep01.mkv")
+    _touch(tv / "Western" / "The ZETA Project" / "02. Season 2 (2002)" / "ep01.mkv")
+    # Multi-arc anime franchise like "Monogatari Series/01. Bakemonogatari"
+    _touch(tv / "Anime" / "Monogatari Series" / "01. Bakemonogatari" / "ep01.mkv")
+    _touch(tv / "Anime" / "Monogatari Series" / "02. Kizumonogatari" / "ep01.mkv")
+
+    result = scan_library(str(tv), arr_type="sonarr")
+    assert result.media_folders[str((tv / "Western").resolve())] == [
+        str((tv / "Western" / "The ZETA Project").resolve())
+    ]
+    assert result.media_folders[str((tv / "Anime").resolve())] == [
+        str((tv / "Anime" / "Monogatari Series").resolve())
+    ]

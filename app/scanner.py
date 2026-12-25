@@ -52,9 +52,10 @@ SERIES_EXTRA_SUBFOLDERS: frozenset[str] = MOVIE_SUBFOLDERS | frozenset(
 )
 
 SEASON_FOLDER_RE = re.compile(
-    r"^(?:(?:season|staffel|temporada|saison)\s*0*\d+(?:\s*\([^)]*\))?|s0*\d{1,3})$",
+    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison)\s*0*\d+(?:\s*(?:[-–:]|\()[^/]+)?|s0*\d{1,3})$",
     re.IGNORECASE,
 )
+NUMBERED_ARC_DIR_RE = re.compile(r"^\d{1,2}\s*[.\-)]\s+\S+")
 EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
 SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$)", re.IGNORECASE)
@@ -116,6 +117,24 @@ def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> 
             curr_norm = re.sub(r"[^a-z0-9]+", " ", current.name.lower()).strip()
             if len(parent_norm) >= 3 and parent_norm in curr_norm:
                 current = current.parent
+
+        # Collapse numbered multi-arc show folders (e.g. Monogatari Series/01. Bakemonogatari, 02. Kizumonogatari)
+        # up to their parent show when the parent contains 2+ numbered arc folders and no regular show siblings.
+        if (
+            current != base_dir
+            and current.parent != base_dir
+            and NUMBERED_ARC_DIR_RE.match(current.name)
+        ):
+            try:
+                siblings = [
+                    d.name for d in current.parent.iterdir()
+                    if d.is_dir() and not d.name.startswith(".") and not is_series_subfolder(d.name)
+                ]
+                numbered_siblings = [s for s in siblings if NUMBERED_ARC_DIR_RE.match(s)]
+                if len(numbered_siblings) >= 2 and len(numbered_siblings) == len(siblings):
+                    current = current.parent
+            except OSError:
+                pass
 
     if arr_type == "radarr":
         probe = current
