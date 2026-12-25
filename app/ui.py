@@ -1230,7 +1230,7 @@ UI_HTML = """<!DOCTYPE html>
     let activeArrFilter = 'all';
     let activeLibraryFilter = 'all';
     let selectedMap = {}; // { instanceName: Set(arr_path) }
-    let seenPathsMap = {}; // { instanceName: Set(arr_path|match_confidence) } for incremental streaming auto-select
+    let seenPathsMap = {}; // { instanceName: Map(arr_path -> last match_confidence) } for incremental streaming auto-select
     let browseTargetInput = null;
     let browseCurrentPath = '/';
     let browseParentPath = null;
@@ -1289,11 +1289,11 @@ UI_HTML = """<!DOCTYPE html>
       // Auto-select newly arriving high-confidence would_import items; leave title_only unchecked and respect manual unchecks
       for (const r of results) {
         if (!selectedMap[r.instance]) selectedMap[r.instance] = new Set();
-        if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Set();
+        if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Map();
         for (const it of (r.items || [])) {
-          const seenKey = it.arr_path + '|' + (it.match_confidence || '');
-          if (!seenPathsMap[r.instance].has(seenKey)) {
-            seenPathsMap[r.instance].add(seenKey);
+          const conf = it.match_confidence || '';
+          if (seenPathsMap[r.instance].get(it.arr_path) !== conf) {
+            seenPathsMap[r.instance].set(it.arr_path, conf);
             if (it.status === 'would_import' && it.match_confidence !== 'title_only') {
               selectedMap[r.instance].add(it.arr_path);
             } else {
