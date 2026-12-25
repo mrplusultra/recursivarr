@@ -2135,7 +2135,7 @@ UI_HTML = """<!DOCTYPE html>
         const f = (a.filename || a.orig_filename || '').trim();
         if (s && f) lines.push(`mv -n "${a.from}" "${root}/${s}/${f}"`);
       }
-      return lines.join('\n');
+      return lines.join('\\n');
     }
 
     function refreshSplitScriptBox() {
@@ -2595,8 +2595,8 @@ UI_HTML = """<!DOCTYPE html>
       const chk = document.getElementById('hdr-dry-toggle');
       if (!isDry) {
         const { lines, warnings } = buildLiveVerificationSummary();
-        const warnText = warnings.length ? `\n\nPATH WARNINGS:\n${warnings.join('\n')}\n` : '';
-        const msg = `Switch to LIVE AUTO-IMPORT mode?\n\nHigh-confidence matches (Exact ID & Title + Year) will be imported into Radarr/Sonarr automatically on scans. Title-only & ambiguous items still require manual review.\n\nConfigured libraries (${lines.length}):\n${lines.join('\n')}${warnText}\nConfirm these paths & root folders are correct?`;
+        const warnText = warnings.length ? `\\n\\nPATH WARNINGS:\\n${warnings.join('\\n')}\\n` : '';
+        const msg = `Switch to LIVE AUTO-IMPORT mode?\\n\\nHigh-confidence matches (Exact ID & Title + Year) will be imported into Radarr/Sonarr automatically on scans. Title-only & ambiguous items still require manual review.\\n\\nConfigured libraries (${lines.length}):\\n${lines.join('\\n')}${warnText}\\nConfirm these paths & root folders are correct?`;
         if (!confirm(msg)) {
           if (chk) chk.checked = true;
           return;
@@ -2621,7 +2621,7 @@ UI_HTML = """<!DOCTYPE html>
       const scope = libraryName ? `library "${libraryName}"` : 'all libraries';
       if (!isDry) {
         const { warnings } = buildLiveVerificationSummary();
-        const warnMsg = warnings.length ? `\n\nWarnings found:\n${warnings.join('\n')}\n` : '';
+        const warnMsg = warnings.length ? `\\n\\nWarnings found:\\n${warnings.join('\\n')}\\n` : '';
         if (!confirm(`Run LIVE scan on ${scope} & auto-import high-confidence matches into Radarr/Sonarr?${warnMsg}`)) {
           return;
         }

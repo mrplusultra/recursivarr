@@ -706,6 +706,11 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     assert (bond / "Dr. No (1962)" / "Dr. No (1962).en.srt").is_file()
     assert (bond / "Goldfinger (1964)" / "Goldfinger (1964).mkv").is_file()
 
+    # Guard against unescaped '\n' inside non-raw Python HTML template breaking JS strings
+    from app.ui import UI_HTML
+    assert ".join('\n')" not in UI_HTML
+    assert '.join("\n")' not in UI_HTML
+
 
 
 
