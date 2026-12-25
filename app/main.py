@@ -1019,6 +1019,7 @@ class ScannerRunner:
         if res.get("duplicate"):
             return res
         # Update cached item status in last_results immediately
+        new_status = "already_in_arr" if res.get("already_tracked") else "imported"
         for summary in self.last_results:
             if summary.get("instance", "").lower() == instance_name.lower():
                 for item in summary.get("items", []):
@@ -1026,7 +1027,9 @@ class ScannerRunner:
                         item["title"] = res["title"]
                         item["year"] = res["year"]
                         item["external_id"] = res["external_id"]
-                        item["status"] = "imported"
+                        item["status"] = new_status
+                        item["reason"] = ""
+        self._save_scan_cache()
         return res
 
     def resolve_duplicate(

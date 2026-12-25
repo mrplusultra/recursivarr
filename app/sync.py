@@ -1181,17 +1181,27 @@ def import_single_item(
     norm_path = normalize_arr_path(arr_path)
     norm_root = normalize_arr_path(root_folder) if root_folder else ""
 
-    # Detect if this TMDB/TVDB ID is already in Radarr/Sonarr at another folder
+    # Detect if this TMDB/TVDB ID is already in Radarr/Sonarr
     if match_ext_id is not None:
         try:
             for ex in client.get_existing_media():
                 if ex.get(id_key) == match_ext_id:
+                    ex_path = normalize_arr_path(str(ex.get("path", "")))
+                    if ex_path.rstrip("/").lower() == norm_path.rstrip("/").lower():
+                        return {
+                            "already_tracked": True,
+                            "title": ex.get("title") or match.get("title"),
+                            "year": ex.get("year") or match.get("year"),
+                            "external_id": match_ext_id,
+                            "arr_path": norm_path,
+                            "root_folder": norm_root,
+                        }
                     return {
                         "duplicate": True,
                         "existing_id": ex.get("id"),
                         "existing_title": ex.get("title") or match.get("title"),
                         "existing_year": ex.get("year") or match.get("year"),
-                        "existing_path": normalize_arr_path(str(ex.get("path", ""))),
+                        "existing_path": ex_path,
                         "external_id": match_ext_id,
                         "arr_path": norm_path,
                         "root_folder": norm_root,
