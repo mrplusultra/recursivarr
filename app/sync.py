@@ -1085,10 +1085,31 @@ def import_single_item(
         raise ValueError(f"No {instance.type} match found for '{lookup_term}'")
 
     match = results[0]
-    profile_id = _resolve_quality_profile_id(client, instance.quality_profile)
-    tag_ids = client.ensure_tags(tags or []) if tags else []
+    id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
+    match_ext_id = match.get(id_key)
     norm_path = normalize_arr_path(arr_path)
     norm_root = normalize_arr_path(root_folder) if root_folder else ""
+
+    # Detect if this TMDB/TVDB ID is already in Radarr/Sonarr at another folder
+    if match_ext_id is not None:
+        try:
+            for ex in client.get_existing_media():
+                if ex.get(id_key) == match_ext_id:
+                    return {
+                        "duplicate": True,
+                        "existing_id": ex.get("id"),
+                        "existing_title": ex.get("title") or match.get("title"),
+                        "existing_year": ex.get("year") or match.get("year"),
+                        "existing_path": normalize_arr_path(str(ex.get("path", ""))),
+                        "external_id": match_ext_id,
+                        "arr_path": norm_path,
+                        "root_folder": norm_root,
+                    }
+        except Exception:
+            pass
+
+    profile_id = _resolve_quality_profile_id(client, instance.quality_profile)
+    tag_ids = client.ensure_tags(tags or []) if tags else []
     try:
         arr_roots = [normalize_arr_path(rf["path"]) for rf in client.get_root_folders() if rf.get("path")]
     except Exception:

@@ -889,6 +889,8 @@ class ScannerRunner:
             tags=tags,
             request_timeout=self.config.request_timeout,
         )
+        if res.get("duplicate"):
+            return res
         # Update cached item status in last_results immediately
         for summary in self.last_results:
             if summary.get("instance", "").lower() == instance_name.lower():
@@ -899,6 +901,90 @@ class ScannerRunner:
                         item["external_id"] = res["external_id"]
                         item["status"] = "imported"
         return res
+
+    def resolve_duplicate(
+        self,
+        instance_name: str,
+        action: str,
+        source_arr_path: str,
+        existing_path: str,
+        existing_id: int | None = None,
+        root_folder: str = "",
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+
+        if action == "switch_path":
+            client = ArrClient(inst.url, inst.api_key, inst.type, timeout=self.config.request_timeout)
+            all_items = client.get_existing_media()
+            target = next(
+                (x for x in all_items if (existing_id is not None and x.get("id") == existing_id) or str(x.get("path", "")).rstrip("/") == existing_path.rstrip("/")),
+                None,
+            )
+            if target is None:
+                raise ValueError(f"Existing Arr entry not found at '{existing_path}'")
+            client.update_media_path(target, source_arr_path, new_root_folder=root_folder or None)
+            for summary in self.last_results:
+                if summary.get("instance", "").lower() == instance_name.lower():
+                    for item in summary.get("items", []):
+                        if item.get("arr_path") == source_arr_path:
+                            item["status"] = "already_in_arr"
+                            item["title"] = target.get("title") or item.get("title")
+                            item["year"] = target.get("year") or item.get("year")
+                            item["reason"] = ""
+            self._log_event("info", f"[{inst.name}] Switched '{target.get('title')}' path -> {source_arr_path} (moveFiles=false)")
+            return {"switched": True, "new_path": source_arr_path}
+
+        # action == "merge": move files from duplicate folder into existing_path
+        src_local = self._arr_to_local_path(inst, source_arr_path)
+        dst_local = self._arr_to_local_path(inst, existing_path)
+        if not os.path.isdir(src_local):
+            raise ValueError(f"Source folder not found: {src_local}")
+        files = [f for f in sorted(os.listdir(src_local)) if os.path.isfile(os.path.join(src_local, f))]
+        read_only = not os.access(src_local, os.W_OK) or (os.path.isdir(dst_local) and not os.access(dst_local, os.W_OK))
+        cmd_lines = [f'mv -n "{src_local}/{f}" "{dst_local}/{f}"' for f in files]
+        cmd_lines.append(f'rmdir "{src_local}" 2>/dev/null || true')
+        command = "\n".join(cmd_lines)
+        if dry_run or read_only:
+            return {
+                "merged": False,
+                "read_only": read_only,
+                "count": len(files),
+                "files": files,
+                "source": src_local,
+                "target": dst_local,
+                "command": command,
+            }
+        os.makedirs(dst_local, exist_ok=True)
+        moved = 0
+        for f in files:
+            src_f = os.path.join(src_local, f)
+            dst_f = os.path.join(dst_local, f)
+            if not os.path.exists(dst_f):
+                shutil.move(src_f, dst_f)
+                moved += 1
+        try:
+            if not os.listdir(src_local):
+                os.rmdir(src_local)
+        except OSError:
+            pass
+        # Drop merged folder from cached results
+        for summary in self.last_results:
+            if summary.get("instance", "").lower() == instance_name.lower():
+                summary["items"] = [it for it in summary.get("items", []) if it.get("arr_path") != source_arr_path]
+        self._log_event("info", f"[{inst.name}] Merged {moved} file(s) from {src_local} -> {dst_local}")
+        return {"merged": True, "read_only": False, "moved": moved, "source": src_local, "target": dst_local}
+
+    def _arr_to_local_path(self, inst: InstanceConfig, arr_path: str) -> str:
+        ap = arr_path.rstrip("/")
+        for pm in inst.paths:
+            pm_ap = (pm.arr_path or pm.scan_path).rstrip("/")
+            pm_sp = pm.scan_path.rstrip("/")
+            if ap == pm_ap or ap.startswith(pm_ap + "/"):
+                return pm_sp + ap[len(pm_ap):]
+        return ap
 
     def _find_arr_media(self, instance_name: str, arr_path: str) -> tuple[InstanceConfig, ArrClient, dict[str, Any]]:
         inst = next(
@@ -1586,7 +1672,22 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                         external_id=str(data.get("external_id", "")),
                         tags=data.get("tags") or [],
                     )
-                    self._send_json(200, {"ok": True, "imported": res})
+                    if res.get("duplicate"):
+                        self._send_json(200, {"ok": False, "duplicate": True, **res})
+                    else:
+                        self._send_json(200, {"ok": True, "imported": res})
+                elif parsed.path == "/api/resolve-duplicate":
+                    data = self._read_json()
+                    res = runner.resolve_duplicate(
+                        instance_name=str(data.get("instance", "")),
+                        action=str(data.get("action", "merge")),
+                        source_arr_path=str(data.get("source_arr_path", "")),
+                        existing_path=str(data.get("existing_path", "")),
+                        existing_id=data.get("existing_id"),
+                        root_folder=str(data.get("root_folder", "")),
+                        dry_run=bool(data.get("dry_run", True)),
+                    )
+                    self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/rename-preview":
                     data = self._read_json()
                     res = runner.rename_preview(

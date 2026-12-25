@@ -807,6 +807,22 @@ UI_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- DUPLICATE ALREADY-IN-ARR MODAL -->
+  <div class="modal-backdrop" id="duplicate-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span id="dup-title">Already in Radarr / Sonarr</span>
+        <button class="sm" onclick="closeModal('duplicate-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="dup-body"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('duplicate-modal')">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- BULK FIX ARR PATHS MODAL -->
   <div class="modal-backdrop" id="rewrite-paths-modal">
     <div class="modal wide">
@@ -2770,6 +2786,10 @@ UI_HTML = """<!DOCTYPE html>
       if (data.ok) {
         closeModal('search-match-modal');
         await refreshStatus();
+      } else if (data.duplicate) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Select & Import'; }
+        closeModal('search-match-modal');
+        openDuplicateModal(smContext.instanceName, data);
       } else {
         if (btn) { btn.disabled = false; btn.textContent = 'Select & Import'; }
         alert('Import failed: ' + (data.error || 'Unknown error'));
@@ -2793,8 +2813,120 @@ UI_HTML = """<!DOCTYPE html>
       const data = await resp.json();
       if (data.ok) {
         await refreshStatus();
+      } else if (data.duplicate) {
+        openDuplicateModal(instanceName, data);
       } else {
         alert('Fix failed: ' + (data.error || 'Unknown error'));
+      }
+    }
+
+    let dupState = null;
+
+    function openDuplicateModal(instanceName, data) {
+      dupState = { instanceName, ...data };
+      document.getElementById('dup-title').textContent = `Already in ${instanceName.toUpperCase()}: ${data.existing_title || ''}${data.existing_year ? ' (' + data.existing_year + ')' : ''}`;
+      document.getElementById('dup-body').innerHTML = `
+        <div class="notice">
+          <strong>${esc(data.existing_title || '')}</strong> is already tracked in <strong>${esc(instanceName.toUpperCase())}</strong> at:<br/>
+          <code class="mono">${esc(data.existing_path || '')}</code><br/><br/>
+          This duplicate/edition folder is:<br/>
+          <code class="mono">${esc(data.arr_path || '')}</code>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+          <button type="button" class="primary" onclick="dupIgnoreFolder()">Ignore This Folder (Keep for Plex)</button>
+          <button type="button" onclick="dupPreviewMerge()">Merge Files into Existing Folder</button>
+          <button type="button" onclick="dupSwitchArrPath()">Point ${esc(instanceName.toUpperCase())} to This Folder</button>
+        </div>
+        <div id="dup-action-box"></div>`;
+      openModal('duplicate-modal');
+    }
+
+    async function dupIgnoreFolder() {
+      if (!dupState) return;
+      await ignoreSingleItem(dupState.instanceName, dupState.arr_path);
+      closeModal('duplicate-modal');
+    }
+
+    async function dupPreviewMerge() {
+      if (!dupState) return;
+      const box = document.getElementById('dup-action-box');
+      box.innerHTML = '<div class="notice">Checking files to merge...</div>';
+      const resp = await fetch('/api/resolve-duplicate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: dupState.instanceName,
+          action: 'merge',
+          source_arr_path: dupState.arr_path,
+          existing_path: dupState.existing_path,
+          dry_run: true,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Merge preview failed')}</div>`;
+        return;
+      }
+      if (data.read_only) {
+        box.innerHTML = `<div class="notice">
+          Media mount is read-only (<code>:ro</code>). Copy &amp; run this command on Unraid to move ${data.count} file(s) into the existing folder:
+          <pre id="dup-cmd-pre" class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;font-size:11px;">${esc(data.command || '')}</pre>
+          <button type="button" class="sm" onclick="navigator.clipboard?.writeText(document.getElementById('dup-cmd-pre').textContent)">Copy Command</button>
+        </div>`;
+      } else {
+        box.innerHTML = `<div class="notice">
+          Ready to move <strong>${data.count}</strong> file(s) into <code>${esc(data.target)}</code>:
+          <div style="margin-top:8px;"><button type="button" class="sm primary" onclick="dupRunMerge()">Merge ${data.count} File(s) Now</button></div>
+        </div>`;
+      }
+    }
+
+    async function dupRunMerge() {
+      if (!dupState) return;
+      const box = document.getElementById('dup-action-box');
+      const resp = await fetch('/api/resolve-duplicate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: dupState.instanceName,
+          action: 'merge',
+          source_arr_path: dupState.arr_path,
+          existing_path: dupState.existing_path,
+          dry_run: false,
+        }),
+      });
+      const data = await resp.json();
+      if (data.ok && data.merged) {
+        closeModal('duplicate-modal');
+        await refreshStatus();
+      } else {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Merge failed')}</div>`;
+      }
+    }
+
+    async function dupSwitchArrPath() {
+      if (!dupState) return;
+      if (!confirm(`Update ${dupState.instanceName.toUpperCase()} to track '${dupState.arr_path}' instead of '${dupState.existing_path}' (no files moved)?`)) return;
+      const box = document.getElementById('dup-action-box');
+      const resp = await fetch('/api/resolve-duplicate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: dupState.instanceName,
+          action: 'switch_path',
+          source_arr_path: dupState.arr_path,
+          existing_path: dupState.existing_path,
+          existing_id: dupState.existing_id,
+          root_folder: dupState.root_folder || '',
+          dry_run: false,
+        }),
+      });
+      const data = await resp.json();
+      if (data.ok && data.switched) {
+        closeModal('duplicate-modal');
+        await refreshStatus();
+      } else {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Switch failed')}</div>`;
       }
     }
 
