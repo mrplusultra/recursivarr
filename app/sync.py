@@ -210,52 +210,111 @@ def _parse_folder_title_year(folder_name: str) -> tuple[str, int | None]:
     return _normalize_title(title_part), year
 
 
+def _format_candidates(results: list[dict[str, Any]], arr_type: str, limit: int = 5) -> list[dict[str, Any]]:
+    id_key = "tmdbId" if arr_type == "radarr" else "tvdbId"
+    out: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    for item in results:
+        ext_id = item.get(id_key)
+        if ext_id is None or ext_id in seen:
+            continue
+        seen.add(ext_id)
+        out.append(
+            {
+                "id": ext_id,
+                "title": item.get("title", ""),
+                "year": item.get("year"),
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _year_compatible(target_year: int | None, item_year: Any) -> bool:
+    if target_year is None or item_year is None:
+        return True
+    try:
+        return abs(int(item_year) - target_year) <= 1
+    except (TypeError, ValueError):
+        return True
+
+
 def _pick_best_match(
     folder_name: str, results: list[dict[str, Any]], arr_type: str
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, str, str | None]:
+    """Return (match, confidence, skip_reason)."""
     if not results:
-        return None
-    if len(results) == 1:
-        return results[0]
+        return None, "", "No lookup results found"
 
     target_title, target_year = _parse_folder_title_year(folder_name)
     exact_matches: list[dict[str, Any]] = []
+    year_mismatches: list[dict[str, Any]] = []
+
     for item in results:
         item_title = _normalize_title(item.get("title", ""))
         item_year = item.get("year")
         if item_title == target_title:
-            if target_year is not None and item_year == target_year:
-                return item
-            exact_matches.append(item)
+            if target_year is not None:
+                if _year_compatible(target_year, item_year):
+                    return item, "title_year", None
+                year_mismatches.append(item)
+            else:
+                exact_matches.append(item)
+
+    if target_year is not None and year_mismatches:
+        years = ", ".join(str(m.get("year")) for m in year_mismatches if m.get("year"))
+        return None, "", f"Year mismatch: folder has {target_year}, lookup returned {years or 'different year'}"
 
     if len(exact_matches) == 1:
-        return exact_matches[0]
-    return None
+        return exact_matches[0], "title_only", None
+
+    if len(exact_matches) > 1:
+        years = ", ".join(str(m.get("year")) for m in exact_matches[:4] if m.get("year"))
+        return None, "", f"Multiple shows/movies share this title ({years or len(exact_matches)}) — pick the right one"
+
+    if len(results) == 1:
+        only = results[0]
+        only_title = _normalize_title(only.get("title", ""))
+        only_year = only.get("year")
+        if not _year_compatible(target_year, only_year):
+            return None, "", f"Year mismatch: folder has {target_year}, candidate is {only_year}"
+        if target_title and (target_title in only_title or only_title in target_title):
+            conf = "title_year" if (target_year is not None and only_year is not None) else "title_only"
+            return only, conf, None
+        return None, "", f"Uncertain match: folder '{folder_name}' vs '{only.get('title')}'"
+
+    return None, "", f"Ambiguous match ({len(results)} candidates) — pick the right one"
 
 
 def _lookup_folder(
     client: ArrClient, folder_name: str, arr_type: str
-) -> tuple[dict[str, Any] | None, int]:
+) -> tuple[dict[str, Any] | None, str, str | None, list[dict[str, Any]]]:
     """Try explicit ID tag, then raw folder name, then cleaned release name."""
     id_term = _extract_id_lookup_term(folder_name, arr_type)
     if id_term:
         results = client.lookup_media(id_term)
         if results:
-            return results[0], len(results)
+            return results[0], "exact_id", None, []
 
     results = client.lookup_media(folder_name)
-    match = _pick_best_match(folder_name, results, arr_type)
+    match, conf, reason = _pick_best_match(folder_name, results, arr_type)
     if match:
-        return match, len(results)
+        cands = _format_candidates(results, arr_type) if conf == "title_only" else []
+        return match, conf, None, cands
 
     cleaned = _clean_lookup_term(folder_name)
     if cleaned and cleaned != folder_name:
-        results = client.lookup_media(cleaned)
-        match = _pick_best_match(folder_name, results, arr_type)
-        if match:
-            return match, len(results)
+        cleaned_results = client.lookup_media(cleaned)
+        match2, conf2, reason2 = _pick_best_match(folder_name, cleaned_results, arr_type)
+        if match2:
+            cands2 = _format_candidates(cleaned_results, arr_type) if conf2 == "title_only" else []
+            return match2, conf2, None, cands2
+        if cleaned_results and not results:
+            results = cleaned_results
+            reason = reason2
 
-    return None, len(results)
+    return None, "", reason, _format_candidates(results, arr_type)
 
 
 def _resolve_quality_profile_id(
@@ -746,13 +805,14 @@ def _auto_import_media(
                     continue
 
             try:
-                match, candidate_count = _lookup_folder(client, folder_name, instance.type)
+                match, match_conf, skip_reason, candidates = _lookup_folder(client, folder_name, instance.type)
                 if not match:
                     logger.warning(
-                        "[%s] Ambiguous or no match for '%s' (%d candidates) — skipping import",
+                        "[%s] %s for '%s' (%d candidates) — skipping import",
                         instance.name,
+                        skip_reason or "Ambiguous or no match",
                         arr_media_path,
-                        candidate_count,
+                        len(candidates),
                     )
                     summary.skipped_media.append(arr_media_path)
                     summary.items.append(
@@ -766,6 +826,9 @@ def _auto_import_media(
                             "external_id": None,
                             "id_key": id_key,
                             "tags": item_tags,
+                            "match_confidence": "",
+                            "candidates": candidates,
+                            "reason": skip_reason,
                             "status": "skipped",
                         }
                     )
@@ -822,6 +885,8 @@ def _auto_import_media(
                             "external_id": match.get(id_key),
                             "id_key": id_key,
                             "tags": item_tags,
+                            "match_confidence": match_conf,
+                            "candidates": candidates,
                             "status": "would_import",
                         }
                     )
@@ -862,6 +927,7 @@ def _auto_import_media(
                         "external_id": match.get(id_key),
                         "id_key": id_key,
                         "tags": item_tags,
+                        "match_confidence": match_conf,
                         "status": "imported",
                     }
                 )

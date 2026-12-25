@@ -568,6 +568,52 @@ def test_list_mounted_paths_discovers_roots_and_subfolders(tmp_path: Path) -> No
     assert str(tmp_path / "movies" / "animation" / "anime") in res["paths"]
 
 
+def test_reboot_and_year_mismatch_protection_with_candidates(tmp_path: Path) -> None:
+    from app.sync import _pick_best_match
+
+    # Year mismatch must NOT auto-match Dune (1984) to Dune (2021)
+    match, conf, reason = _pick_best_match(
+        "Dune (1984)",
+        [{"title": "Dune", "year": 2021, "tmdbId": 438631}],
+        "radarr",
+    )
+    assert match is None
+    assert "Year mismatch" in (reason or "")
+
+    # Reboot conflict without year must NOT guess between 2001 and 2019
+    match2, conf2, reason2 = _pick_best_match(
+        "Fruits Basket",
+        [
+            {"title": "Fruits Basket", "year": 2001, "tvdbId": 78915},
+            {"title": "Fruits Basket", "year": 2019, "tvdbId": 359272},
+        ],
+        "sonarr",
+    )
+    assert match2 is None
+    assert "2001" in (reason2 or "") and "2019" in (reason2 or "")
+
+    # Same reboot WITH year matches cleanly with title_year confidence
+    match3, conf3, reason3 = _pick_best_match(
+        "Fruits Basket (2019)",
+        [
+            {"title": "Fruits Basket", "year": 2001, "tvdbId": 78915},
+            {"title": "Fruits Basket", "year": 2019, "tvdbId": 359272},
+        ],
+        "sonarr",
+    )
+    assert match3 is not None and match3["tvdbId"] == 359272
+    assert conf3 == "title_year"
+
+    # Title without year returning 1 exact match gets title_only (verify) confidence
+    match4, conf4, _ = _pick_best_match(
+        "Attack on Titan",
+        [{"title": "Attack on Titan", "year": 2013, "tvdbId": 267440}],
+        "sonarr",
+    )
+    assert match4 is not None and conf4 == "title_only"
+
+
+
 
 
 

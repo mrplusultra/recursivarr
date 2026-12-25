@@ -346,6 +346,7 @@ UI_HTML = """<!DOCTYPE html>
         <select id="status-filter" onchange="renderDiscovered()">
           <option value="all">All Statuses</option>
           <option value="would_import">Ready to Import</option>
+          <option value="verify">Title Only — Verify</option>
           <option value="imported">Imported</option>
           <option value="already_in_arr">Already in Arr</option>
           <option value="skipped">Needs Match (Skipped)</option>
@@ -939,12 +940,14 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     function syncSelectedDefaults(results) {
-      // Auto-select all would_import items on first sight so user can uncheck exceptions
+      // Auto-select high-confidence would_import items; leave title_only unchecked for user review
       for (const r of results) {
         if (!selectedMap[r.instance]) {
           selectedMap[r.instance] = new Set();
           for (const it of (r.items || [])) {
-            if (it.status === 'would_import') selectedMap[r.instance].add(it.arr_path);
+            if (it.status === 'would_import' && it.match_confidence !== 'title_only') {
+              selectedMap[r.instance].add(it.arr_path);
+            }
           }
         } else {
           // Prune paths that are no longer would_import
@@ -1042,7 +1045,11 @@ UI_HTML = """<!DOCTYPE html>
         const items = r.items || [];
         totalItems += items.length;
         const filtered = items.filter(it => {
-          if (statusFilter !== 'all' && it.status !== statusFilter) return false;
+          if (statusFilter === 'verify') {
+            if (it.match_confidence !== 'title_only') return false;
+          } else if (statusFilter !== 'all' && it.status !== statusFilter) {
+            return false;
+          }
           if (activeLibraryFilter !== 'all' && (it.library || r.instance) !== activeLibraryFilter) return false;
           if (!query) return true;
           const hay = [
@@ -1089,16 +1096,40 @@ UI_HTML = """<!DOCTYPE html>
                   const canSelect = it.status === 'would_import';
                   const isChecked = canSelect && selSet.has(it.arr_path);
                   const fixId = `fix-${r.instance}-${idx}`;
+                  const candSelId = `cand-${r.instance}-${idx}`;
+                  const extUrl = it.external_id
+                    ? (r.arr_type === 'radarr'
+                        ? `https://www.themoviedb.org/movie/${encodeURIComponent(it.external_id)}`
+                        : `https://thetvdb.com/dereferrer/series/${encodeURIComponent(it.external_id)}`)
+                    : null;
+                  const confBadge = it.match_confidence === 'exact_id'
+                    ? '<span class="pill green" style="font-size:10px;">Exact ID</span>'
+                    : (it.match_confidence === 'title_year'
+                        ? '<span class="pill green" style="font-size:10px;">Title + Year</span>'
+                        : (it.match_confidence === 'title_only'
+                            ? '<span class="pill amber" style="font-size:10px;">Title Only &mdash; Verify</span>'
+                            : ''));
+                  const cands = it.candidates || [];
+                  const showFixControls = it.status === 'skipped' || it.match_confidence === 'title_only';
+                  const isMultiMovieWarn = it.reason && it.reason.includes('separate movie files');
                   return `<tr>
                     <td>${canSelect ? `<input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleItem('${esc(r.instance)}', '${esc(it.arr_path)}', this.checked)" />` : ''}</td>
                     <td>
-                      <strong>${esc(it.title || it.folder_name)}</strong>
-                      ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <strong>${esc(it.title || it.folder_name)}</strong>
+                        ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
+                        ${confBadge}
+                        ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
+                      </div>
                       ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
-                      ${it.status === 'skipped' && !it.reason ? `
-                        <div class="fix-inline">
-                          <input id="${fixId}" type="text" placeholder="${r.arr_type === 'radarr' ? 'TMDB ID e.g. 27205' : 'TVDB ID e.g. 81189'}" />
-                          <button class="sm primary" onclick="submitFixMatch('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', '${fixId}', ${esc(JSON.stringify(it.tags || []))})">Fix &amp; Import</button>
+                      ${showFixControls && !isMultiMovieWarn ? `
+                        <div class="fix-inline" style="flex-wrap:wrap;">
+                          ${cands.length ? `<select id="${candSelId}" style="font-size:12px;padding:4px 6px;max-width:240px;" onchange="if(this.value) document.getElementById('${fixId}').value = this.value;">
+                            <option value="">Pick candidate (${cands.length})...</option>
+                            ${cands.map(c => `<option value="${esc(c.id)}">${esc(c.title)} ${c.year ? '(' + esc(c.year) + ')' : ''} — ${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(c.id)}</option>`).join('')}
+                          </select>` : ''}
+                          <input id="${fixId}" type="text" style="width:125px;" placeholder="${r.arr_type === 'radarr' ? 'TMDB ID' : 'TVDB ID'}" />
+                          <button class="sm primary" onclick="submitFixMatch('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', '${fixId}', ${esc(JSON.stringify(it.tags || []))})">${it.status === 'skipped' ? 'Fix &amp; Import' : 'Override &amp; Import'}</button>
                         </div>
                       ` : ''}
                     </td>
