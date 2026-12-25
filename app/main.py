@@ -1,0 +1,889 @@
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import signal
+import sys
+import threading
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from app import __version__
+from app.arr_client import ArrClient
+from app.config import (
+    AppConfig,
+    DEFAULT_EXCLUDE_DIRS,
+    DEFAULT_VIDEO_EXTS,
+    InstanceConfig,
+    PathMapping,
+    load_config,
+    save_config,
+)
+from app.scanner import is_ignored_dir, is_movie_subfolder, is_sample_file, is_series_subfolder
+from app.sync import import_single_item, remove_single_item, sync_instance
+from app.ui import UI_HTML
+
+logger = logging.getLogger("recursivarr")
+
+SYSTEM_ROOT_SKIP = frozenset(
+    {
+        "bin", "boot", "dev", "etc", "lib", "lib64", "proc", "root",
+        "run", "sbin", "src", "srv", "sys", "tmp", "usr", "var",
+    }
+)
+
+
+def browse_directory(target: str) -> dict[str, Any]:
+    """List subdirectories inside the container for the Web UI folder picker."""
+    raw = (target or "/").strip() or "/"
+    p = Path(raw)
+    if not p.is_absolute():
+        p = Path("/") / p
+    if not p.exists() or not p.is_dir():
+        raise ValueError(f"Directory not found inside container: {raw}")
+
+    entries: list[dict[str, Any]] = []
+    try:
+        for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
+            if not child.is_dir():
+                continue
+            if str(p) == "/" and child.name in SYSTEM_ROOT_SKIP:
+                continue
+            if child.name.startswith("."):
+                continue
+            entries.append(
+                {
+                    "name": child.name,
+                    "path": str(child),
+                    "has_tag_file": (child / ".recursivarr-tags").is_file(),
+                }
+            )
+    except PermissionError as exc:
+        raise ValueError(f"Permission denied reading {raw}: {exc}") from exc
+
+    parent = str(p.parent) if str(p) != "/" else None
+    return {"path": str(p), "parent": parent, "directories": entries}
+
+
+def suggest_libraries(base_path: str) -> dict[str, Any]:
+    """Inspect a mounted media root 1-2 levels deep and suggest Plex-style libraries."""
+    base = Path(base_path or "/").resolve()
+    if not base.exists() or not base.is_dir():
+        return {"base_path": str(base), "suggestions": [], "error": f"Path not found: {base}"}
+
+    skip = {"@eadir", "#recycle", "$recycle.bin", ".recycle", "lost+found", ".stfolder", "__macosx"}
+    suggestions: list[dict[str, Any]] = []
+
+    def _title(name: str) -> str:
+        return " ".join(w.capitalize() for w in name.replace("_", " ").replace("-", " ").split())
+
+    def _tag(name: str) -> str:
+        return name.strip().lower().replace(" ", "-").replace("_", "-")
+
+    top_dirs = sorted(
+        [d for d in base.iterdir() if d.is_dir() and not d.name.startswith(".") and d.name.lower() not in skip],
+        key=lambda p: p.name.lower(),
+    )
+    for d in top_dirs[:20]:
+        sub_dirs = sorted(
+            [s for s in d.iterdir() if s.is_dir() and not s.name.startswith(".") and s.name.lower() not in skip],
+            key=lambda p: p.name.lower(),
+        )
+        has_direct_video = any(
+            f.is_file() and f.suffix.lower() in (".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts")
+            for f in d.iterdir()
+        )
+        if not has_direct_video and 1 <= len(sub_dirs) <= 5 and d.name.lower() in ("animation", "animated", "anime", "4k", "collections"):
+            for s in sub_dirs:
+                suggestions.append(
+                    {
+                        "library": _title(s.name),
+                        "scan_path": str(s),
+                        "arr_path": str(s),
+                        "root_folder": str(base),
+                        "tags": [_tag(s.name)],
+                    }
+                )
+        else:
+            suggestions.append(
+                {
+                    "library": _title(d.name),
+                    "scan_path": str(d),
+                    "arr_path": str(d),
+                    "root_folder": str(base),
+                    "tags": [_tag(d.name)],
+                }
+            )
+    return {"base_path": str(base), "suggestions": suggestions}
+
+
+def list_mounted_paths(root_dir: str = "/", max_depth: int = 2) -> dict[str, Any]:
+    """Discover non-system mounted directories inside the container (up to max_depth)."""
+    base = Path(root_dir)
+    skip_top = SYSTEM_ROOT_SKIP | {"config", "app", "tests", "home", "mnt", "opt", "media_tmp"}
+    skip_sub = {"@eadir", "#recycle", "$recycle.bin", ".recycle", "lost+found", ".stfolder", "__macosx"}
+    roots: list[str] = []
+    paths: list[str] = []
+
+    if not base.exists() or not base.is_dir():
+        return {"roots": [], "paths": []}
+
+    def _walk(cur: Path, depth: int) -> None:
+        if depth > max_depth or len(paths) >= 200:
+            return
+        try:
+            children = sorted(
+                [c for c in cur.iterdir() if c.is_dir() and not c.name.startswith(".") and c.name.lower() not in skip_sub],
+                key=lambda p: p.name.lower(),
+            )
+        except OSError:
+            return
+        for child in children:
+            paths.append(str(child))
+            if depth < max_depth:
+                _walk(child, depth + 1)
+
+    try:
+        top_children = sorted(
+            [c for c in base.iterdir() if c.is_dir() and not c.name.startswith(".")],
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        top_children = []
+
+    for child in top_children:
+        if str(base) == "/" and child.name.lower() in skip_top:
+            continue
+        roots.append(str(child))
+        paths.append(str(child))
+        _walk(child, 1)
+
+    return {"roots": roots, "paths": paths}
+
+
+def simulate_paths(paths: list[str], base_path: str, arr_type: str) -> dict[str, Any]:
+    """Run Recursivarr's folder-resolution logic on an arbitrary list of virtual paths."""
+    base = PurePosixPath(base_path.rstrip("/") or "/")
+    is_sub = is_movie_subfolder if arr_type == "radarr" else is_series_subfolder
+    discovered: dict[str, str] = {}
+    loose_files: list[str] = []
+
+    for raw in paths:
+        cleaned = raw.strip().replace("\\", "/")
+        if not cleaned:
+            continue
+        p = PurePosixPath(cleaned)
+        if any(is_ignored_dir(part, DEFAULT_EXCLUDE_DIRS) for part in p.parts[1:]):
+            continue
+
+        if p.name.lower().endswith(DEFAULT_VIDEO_EXTS):
+            if is_sample_file(p.name):
+                continue
+            current = p.parent
+        else:
+            current = p
+
+        while current != base and current != current.parent and is_sub(current.name):
+            current = current.parent
+
+        if current == base:
+            loose_files.append(str(p))
+            continue
+
+        try:
+            current.relative_to(base)
+        except ValueError:
+            continue
+
+        discovered[str(current)] = current.name
+
+    return {
+        "base_path": str(base),
+        "arr_type": arr_type,
+        "discovered": [
+            {"path": path, "folder_name": name}
+            for path, name in sorted(discovered.items())
+        ],
+        "loose_files": sorted(loose_files),
+    }
+
+
+class ScannerRunner:
+    def __init__(self, config: AppConfig, config_file: str | None = None) -> None:
+        self.config = config
+        self.config_file = config_file
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._trigger_event = threading.Event()
+        self._pending_dry_run: bool | None = None
+        self._pending_selected: dict[str, set[str]] | None = None
+        self.last_run_at: str | None = None
+        self.next_run_at: str | None = None
+        self.last_results: list[dict[str, Any]] = []
+        self.is_scanning: bool = False
+
+    def run_once(
+        self,
+        dry_run_override: bool | None = None,
+        selected_by_instance: dict[str, set[str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        if not self.config.instances:
+            return []
+        if not self._lock.acquire(blocking=False):
+            logger.info("Scan already in progress; skipping overlapping trigger.")
+            return self.last_results
+
+        effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
+        self.is_scanning = True
+        results: list[dict[str, Any]] = []
+        try:
+            for instance in list(self.config.instances):
+                try:
+                    sel = None
+                    if selected_by_instance is not None:
+                        sel = selected_by_instance.get(instance.name, set())
+                    summary = sync_instance(
+                        instance=instance,
+                        dry_run=effective_dry_run,
+                        request_timeout=self.config.request_timeout,
+                        selected_paths=sel,
+                        ignored_paths=set(self.config.ignored_paths),
+                    )
+                    results.append(summary.to_dict())
+                except Exception as exc:
+                    logger.exception("[%s] Scan failed: %s", instance.name, exc)
+                    results.append(
+                        {
+                            "instance": instance.name,
+                            "arr_type": instance.type,
+                            "mode": instance.mode,
+                            "dry_run": effective_dry_run,
+                            "scan_paths": [pm.scan_path for pm in instance.paths],
+                            "errors": [str(exc)],
+                        }
+                    )
+            self.last_run_at = datetime.now(timezone.utc).isoformat()
+            self.last_results = results
+            return results
+        finally:
+            self.is_scanning = False
+            self._lock.release()
+
+    def upsert_instance(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
+        name = str(data.get("name") or data.get("type") or "").strip()
+        if not name:
+            raise ValueError("Instance name is required")
+        arr_type = str(data.get("type", "")).strip().lower()
+        url = str(data.get("url", "")).strip()
+        api_key = str(data.get("api_key", "")).strip()
+
+        existing = next((i for i in self.config.instances if i.name.lower() == name.lower()), None)
+        if not api_key and existing is not None:
+            api_key = existing.api_key
+        if not url or not api_key:
+            raise ValueError("URL and API key are required")
+
+        raw_paths = data.get("paths") or []
+        mappings: list[PathMapping] = []
+        if isinstance(raw_paths, list) and raw_paths:
+            for entry in raw_paths:
+                if isinstance(entry, str) and entry.strip():
+                    mappings.append(PathMapping(scan_path=entry.strip(), arr_path=entry.strip()))
+                elif isinstance(entry, dict) and str(entry.get("scan_path", "")).strip():
+                    sp = str(entry["scan_path"]).strip()
+                    ap = str(entry.get("arr_path") or sp).strip()
+                    lib = str(entry.get("library", "")).strip()
+                    rf = str(entry.get("root_folder", "")).strip()
+                    qp_raw = entry.get("quality_profile")
+                    qp: str | int | None = None
+                    if qp_raw not in (None, ""):
+                        s_qp = str(qp_raw).strip()
+                        qp = int(s_qp) if s_qp.isdigit() else s_qp
+                    raw_t = entry.get("tags") or ()
+                    if isinstance(raw_t, str):
+                        p_tags = tuple(t.strip() for t in raw_t.split(",") if t.strip())
+                    else:
+                        p_tags = tuple(str(t).strip() for t in raw_t if str(t).strip())
+                    mappings.append(
+                        PathMapping(
+                            scan_path=sp,
+                            arr_path=ap,
+                            library=lib,
+                            root_folder=rf,
+                            quality_profile=qp,
+                            tags=p_tags,
+                        )
+                    )
+
+        scan_path_str = str(data.get("scan_path", "")).strip()
+        arr_path_str = str(data.get("arr_path", "")).strip()
+
+        raw_profile = data.get("quality_profile")
+        quality_profile: str | int | None = None
+        if raw_profile not in (None, ""):
+            s = str(raw_profile).strip()
+            quality_profile = int(s) if s.isdigit() else s
+
+        raw_tags = data.get("tags")
+        parsed_tags: tuple[str, ...] = ()
+        if isinstance(raw_tags, list):
+            parsed_tags = tuple(str(t).strip() for t in raw_tags if str(t).strip())
+        elif isinstance(raw_tags, str):
+            parsed_tags = tuple(t.strip() for t in raw_tags.split(",") if t.strip())
+
+        inst = InstanceConfig(
+            name=name,
+            type=arr_type,  # type: ignore[arg-type]
+            url=url,
+            api_key=api_key,
+            scan_path=scan_path_str,
+            arr_path=arr_path_str,
+            paths=mappings,
+            mode=str(data.get("mode", "direct_import")).strip().lower(),  # type: ignore[arg-type]
+            ensure_base_root=bool(data.get("ensure_base_root", True)),
+            quality_profile=quality_profile,
+            monitored=bool(data.get("monitored", True)),
+            search_on_add=bool(data.get("search_on_add", False)),
+            auto_tag_from_folders=bool(data.get("auto_tag_from_folders", False)),
+            tag_file_name=str(data.get("tag_file_name", ".recursivarr-tags")).strip(),
+            tags=parsed_tags,
+        )
+
+        self.config.instances = [
+            i for i in self.config.instances if i.name.lower() != inst.name.lower()
+        ]
+        self.config.instances.append(inst)
+
+        persisted = False
+        try:
+            save_config(self.config, config_file=self.config_file)
+            persisted = True
+        except OSError as exc:
+            logger.warning("Could not persist config to disk (mount /config rw to persist): %s", exc)
+        return inst, persisted
+
+    def delete_instance(self, name: str) -> tuple[bool, bool]:
+        before = len(self.config.instances)
+        self.config.instances = [
+            i for i in self.config.instances if i.name.lower() != name.lower()
+        ]
+        removed = len(self.config.instances) < before
+        persisted = False
+        if removed:
+            try:
+                save_config(self.config, config_file=self.config_file)
+                persisted = True
+            except OSError as exc:
+                logger.warning("Could not persist config deletion: %s", exc)
+        return removed, persisted
+
+    def add_library_path(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
+        instance_name = str(data.get("instance", "")).strip()
+        inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        sp = str(data.get("scan_path", "")).strip()
+        if not sp:
+            raise ValueError("scan_path is required")
+        ap = str(data.get("arr_path") or sp).strip()
+        lib = str(data.get("library", "")).strip()
+        rf = str(data.get("root_folder", "")).strip()
+        qp_raw = data.get("quality_profile")
+        qp: str | int | None = None
+        if qp_raw not in (None, ""):
+            s_qp = str(qp_raw).strip()
+            qp = int(s_qp) if s_qp.isdigit() else s_qp
+        raw_t = data.get("tags") or ()
+        if isinstance(raw_t, str):
+            p_tags = tuple(t.strip() for t in raw_t.split(",") if t.strip())
+        else:
+            p_tags = tuple(str(t).strip() for t in raw_t if str(t).strip())
+
+        pm = PathMapping(
+            scan_path=sp,
+            arr_path=ap,
+            library=lib,
+            root_folder=rf,
+            quality_profile=qp,
+            tags=p_tags,
+        )
+        # Replace existing mapping with same scan_path or append
+        inst.paths = [p for p in inst.paths if p.scan_path != pm.scan_path]
+        inst.paths.append(pm)
+        persisted = False
+        try:
+            save_config(self.config, config_file=self.config_file)
+            persisted = True
+        except OSError as exc:
+            logger.warning("Could not persist library update: %s", exc)
+        return inst, persisted
+
+    def remove_library_path(self, instance_name: str, scan_path: str) -> tuple[bool, bool]:
+        inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
+        if inst is None:
+            return False, False
+        if len(inst.paths) <= 1:
+            raise ValueError("An instance must keep at least one scan path")
+        before = len(inst.paths)
+        inst.paths = [p for p in inst.paths if p.scan_path != scan_path]
+        removed = len(inst.paths) < before
+        persisted = False
+        if removed:
+            try:
+                save_config(self.config, config_file=self.config_file)
+                persisted = True
+            except OSError as exc:
+                logger.warning("Could not persist library removal: %s", exc)
+        return removed, persisted
+
+    def run_manual_path(
+        self, instance_name: str, scan_path: str, arr_path: str, dry_run: bool
+    ) -> dict[str, Any]:
+        base_inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if base_inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        temp_inst = InstanceConfig(
+            name=base_inst.name,
+            type=base_inst.type,
+            url=base_inst.url,
+            api_key=base_inst.api_key,
+            paths=[PathMapping(scan_path=scan_path, arr_path=arr_path or scan_path)],
+            mode=base_inst.mode,
+            ensure_base_root=base_inst.ensure_base_root,
+            quality_profile=base_inst.quality_profile,
+            monitored=base_inst.monitored,
+            search_on_add=base_inst.search_on_add,
+            auto_tag_from_folders=base_inst.auto_tag_from_folders,
+            tag_file_name=base_inst.tag_file_name,
+            tags=base_inst.tags,
+        )
+        summary = sync_instance(
+            instance=temp_inst,
+            dry_run=dry_run,
+            request_timeout=self.config.request_timeout,
+        )
+        return summary.to_dict()
+
+    def fix_match(
+        self,
+        instance_name: str,
+        arr_path: str,
+        root_folder: str,
+        external_id: str,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        res = import_single_item(
+            instance=inst,
+            arr_path=arr_path,
+            root_folder=root_folder,
+            external_id=external_id,
+            tags=tags,
+            request_timeout=self.config.request_timeout,
+        )
+        # Update cached item status in last_results immediately
+        for summary in self.last_results:
+            if summary.get("instance", "").lower() == instance_name.lower():
+                for item in summary.get("items", []):
+                    if item.get("arr_path") == res["arr_path"]:
+                        item["title"] = res["title"]
+                        item["year"] = res["year"]
+                        item["external_id"] = res["external_id"]
+                        item["status"] = "imported"
+        return res
+
+    def remove_item(
+        self, instance_name: str, arr_path: str, ignore: bool = True
+    ) -> dict[str, Any]:
+        inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        res = remove_single_item(
+            instance=inst,
+            arr_path=arr_path,
+            request_timeout=self.config.request_timeout,
+        )
+        norm = arr_path.rstrip("/") or "/"
+        if ignore and norm not in self.config.ignored_paths:
+            self.config.ignored_paths.append(norm)
+            try:
+                save_config(self.config, config_file=self.config_file)
+            except OSError as exc:
+                logger.warning("Could not persist ignored path: %s", exc)
+        for summary in self.last_results:
+            if summary.get("instance", "").lower() == instance_name.lower():
+                if ignore:
+                    summary["items"] = [
+                        it for it in summary.get("items", []) if it.get("arr_path") != norm
+                    ]
+                else:
+                    for it in summary.get("items", []):
+                        if it.get("arr_path") == norm:
+                            it["status"] = "would_import"
+        return {**res, "ignored": ignore}
+
+    def update_settings(self, data: dict[str, Any]) -> bool:
+        if "scan_interval_minutes" in data:
+            self.config.scan_interval_minutes = max(0, int(data["scan_interval_minutes"]))
+        if "dry_run" in data:
+            self.config.dry_run = bool(data["dry_run"])
+        if "log_level" in data and str(data["log_level"]).strip():
+            self.config.log_level = str(data["log_level"]).strip().upper()
+        if "ignored_paths" in data and isinstance(data["ignored_paths"], list):
+            self.config.ignored_paths = [
+                str(p).strip().rstrip("/") for p in data["ignored_paths"] if str(p).strip()
+            ]
+        try:
+            save_config(self.config, config_file=self.config_file)
+            return True
+        except OSError as exc:
+            logger.warning("Could not persist settings: %s", exc)
+            return False
+
+    def trigger_scan(
+        self,
+        dry_run_override: bool | None = None,
+        selected_by_instance: dict[str, set[str]] | None = None,
+    ) -> None:
+        self._pending_dry_run = dry_run_override
+        self._pending_selected = selected_by_instance
+        self._trigger_event.set()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._trigger_event.set()
+
+    def status_payload(self) -> dict[str, Any]:
+        libraries: list[str] = []
+        for inst in self.config.instances:
+            for pm in inst.paths:
+                label = pm.library or inst.name
+                if label not in libraries:
+                    libraries.append(label)
+        return {
+            "version": __version__,
+            "scanning": self.is_scanning,
+            "dry_run": self.config.dry_run,
+            "scan_interval_minutes": self.config.scan_interval_minutes,
+            "log_level": self.config.log_level,
+            "ignored_paths": list(self.config.ignored_paths),
+            "instances": [inst.name for inst in self.config.instances],
+            "instance_configs": [inst.to_public_dict() for inst in self.config.instances],
+            "libraries": libraries,
+            "last_run_at": self.last_run_at,
+            "next_run_at": self.next_run_at,
+            "last_results": self.last_results,
+        }
+
+    def run_forever(self) -> None:
+        interval_secs = self.config.scan_interval_minutes * 60
+        while not self._stop_event.is_set():
+            override = self._pending_dry_run
+            selected = self._pending_selected
+            self._pending_dry_run = None
+            self._pending_selected = None
+            if self.config.instances:
+                self.run_once(dry_run_override=override, selected_by_instance=selected)
+            if interval_secs <= 0:
+                break
+            self.next_run_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=interval_secs)
+            ).isoformat()
+            logger.info("Next scan in %d minute(s).", self.config.scan_interval_minutes)
+            self._trigger_event.clear()
+            self._trigger_event.wait(timeout=interval_secs)
+
+
+def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+            return json.loads(raw)
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_html(self, code: int, html: str) -> None:
+            body = html.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            if parsed.path in ("/", "/index.html"):
+                self._send_html(200, UI_HTML)
+            elif parsed.path == "/health":
+                self._send_json(200, {"status": "ok", "version": __version__})
+            elif parsed.path == "/status":
+                self._send_json(200, runner.status_payload())
+            elif parsed.path == "/api/instances":
+                self._send_json(
+                    200,
+                    {"instances": [i.to_public_dict() for i in runner.config.instances]},
+                )
+            elif parsed.path == "/api/browse":
+                target = parse_qs(parsed.query).get("path", ["/"])[0]
+                try:
+                    self._send_json(200, browse_directory(target))
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+            elif parsed.path == "/api/suggest-libraries":
+                target = parse_qs(parsed.query).get("path", ["/movies"])[0]
+                self._send_json(200, suggest_libraries(target))
+            elif parsed.path == "/api/mounted-paths":
+                self._send_json(200, list_mounted_paths())
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            try:
+                if parsed.path == "/scan":
+                    qs = parse_qs(parsed.query)
+                    dry_param = qs.get("dry_run", [None])[0]
+                    body = self._read_json() if int(self.headers.get("Content-Length", "0")) > 0 else {}
+                    dry_override: bool | None = None
+                    if dry_param is not None:
+                        dry_override = dry_param.lower() in ("1", "true", "yes")
+                    elif "dry_run" in body:
+                        dry_override = bool(body["dry_run"])
+
+                    selected_by_instance: dict[str, set[str]] | None = None
+                    if isinstance(body.get("selected_paths"), dict):
+                        selected_by_instance = {
+                            str(k): {str(p) for p in v}
+                            for k, v in body["selected_paths"].items()
+                            if isinstance(v, list)
+                        }
+                    runner.trigger_scan(
+                        dry_run_override=dry_override,
+                        selected_by_instance=selected_by_instance,
+                    )
+                    self._send_json(202, {"status": "scan triggered", "dry_run": dry_override})
+                elif parsed.path == "/api/fix-match":
+                    data = self._read_json()
+                    res = runner.fix_match(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                        root_folder=str(data.get("root_folder", "")),
+                        external_id=str(data.get("external_id", "")),
+                        tags=data.get("tags") or [],
+                    )
+                    self._send_json(200, {"ok": True, "imported": res})
+                elif parsed.path == "/api/remove-item":
+                    data = self._read_json()
+                    res = runner.remove_item(
+                        instance_name=str(data.get("instance", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                        ignore=bool(data.get("ignore", True)),
+                    )
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/settings":
+                    data = self._read_json()
+                    persisted = runner.update_settings(data)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "persisted": persisted,
+                            "dry_run": runner.config.dry_run,
+                            "scan_interval_minutes": runner.config.scan_interval_minutes,
+                            "log_level": runner.config.log_level,
+                            "ignored_paths": list(runner.config.ignored_paths),
+                        },
+                    )
+                elif parsed.path == "/api/simulate":
+                    data = self._read_json()
+                    result = simulate_paths(
+                        paths=data.get("paths", []),
+                        base_path=data.get("base_path", "/movies"),
+                        arr_type=data.get("arr_type", "radarr"),
+                    )
+                    self._send_json(200, result)
+                elif parsed.path == "/api/test-connection":
+                    data = self._read_json()
+                    arr_type = str(data.get("type", "radarr")).lower()
+                    url = str(data.get("url", "")).strip()
+                    api_key = str(data.get("api_key", "")).strip()
+                    if not api_key and data.get("name"):
+                        existing = next(
+                            (i for i in runner.config.instances if i.name.lower() == str(data["name"]).lower()),
+                            None,
+                        )
+                        if existing:
+                            api_key = existing.api_key
+                    client = ArrClient(url=url, api_key=api_key, arr_type=arr_type, timeout=10)  # type: ignore[arg-type]
+                    status = client.get_status()
+                    profiles = client.get_quality_profiles()
+                    roots = client.get_root_folders()
+                    try:
+                        tags = [t.get("label") for t in client.get_tags() if t.get("label")]
+                    except Exception:
+                        tags = []
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "appName": status.get("appName", arr_type.title()),
+                            "version": status.get("version", "unknown"),
+                            "quality_profiles": [
+                                {"id": p["id"], "name": p["name"]} for p in profiles
+                            ],
+                            "root_folders": [rf["path"] for rf in roots],
+                            "tags": tags,
+                        },
+                    )
+                elif parsed.path == "/api/instances":
+                    data = self._read_json()
+                    inst, persisted = runner.upsert_instance(data)
+                    if data.get("scan_now", True):
+                        runner.trigger_scan(dry_run_override=True)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "instance": inst.to_public_dict(),
+                            "persisted": persisted,
+                        },
+                    )
+                elif parsed.path == "/api/libraries":
+                    data = self._read_json()
+                    inst, persisted = runner.add_library_path(data)
+                    if data.get("scan_now", True):
+                        runner.trigger_scan(dry_run_override=True)
+                    self._send_json(
+                        200,
+                        {"ok": True, "instance": inst.to_public_dict(), "persisted": persisted},
+                    )
+                elif parsed.path == "/api/manual-scan":
+                    data = self._read_json()
+                    res = runner.run_manual_path(
+                        instance_name=str(data.get("instance", "")),
+                        scan_path=str(data.get("scan_path", "")),
+                        arr_path=str(data.get("arr_path", "")),
+                        dry_run=bool(data.get("dry_run", True)),
+                    )
+                    self._send_json(200, res)
+                else:
+                    self._send_json(404, {"error": "not found"})
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/instances":
+                name = parse_qs(parsed.query).get("name", [""])[0]
+                removed, persisted = runner.delete_instance(name)
+                if removed:
+                    self._send_json(200, {"ok": True, "removed": name, "persisted": persisted})
+                else:
+                    self._send_json(404, {"ok": False, "error": f"Instance '{name}' not found"})
+            elif parsed.path == "/api/libraries":
+                qs = parse_qs(parsed.query)
+                inst_name = qs.get("instance", [""])[0]
+                scan_path = qs.get("scan_path", [""])[0]
+                try:
+                    removed, persisted = runner.remove_library_path(inst_name, scan_path)
+                    if removed:
+                        runner.trigger_scan(dry_run_override=True)
+                        self._send_json(200, {"ok": True, "persisted": persisted})
+                    else:
+                        self._send_json(404, {"ok": False, "error": "Library path not found"})
+                except Exception as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            logger.debug("HTTP %s - " + format, self.address_string(), *args)
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    logger.info("Recursivarr Web UI & API listening on port %d", port)
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Recursivarr: recursively discover deeply nested media folders and import them into Radarr/Sonarr."
+    )
+    parser.add_argument("--config", help="Path to config.yml (default: $CONFIG_FILE or /config/config.yml)")
+    parser.add_argument("--once", action="store_true", help="Run a single scan and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Log planned changes without calling Arr write APIs")
+    args = parser.parse_args(argv)
+
+    config = load_config(config_file=args.config)
+    if args.dry_run:
+        config.dry_run = True
+    if args.once:
+        config.scan_interval_minutes = 0
+
+    logging.basicConfig(
+        level=getattr(logging, config.log_level, logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+    if not config.instances and config.scan_interval_minutes == 0:
+        logger.error(
+            "No Radarr or Sonarr instances configured for --once run. "
+            "Set RADARR_URL/RADARR_API_KEY, SONARR_URL/SONARR_API_KEY, or mount /config/config.yml."
+        )
+        return 1
+    if not config.instances:
+        logger.info(
+            "No instances configured yet — open the Recursivarr Web UI on port %d to add Radarr/Sonarr.",
+            config.health_port,
+        )
+
+    runner = ScannerRunner(config, config_file=args.config)
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        logger.info("Received signal %d; shutting down...", signum)
+        runner.stop()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    server: ThreadingHTTPServer | None = None
+    if config.scan_interval_minutes > 0 and config.health_port > 0:
+        server = _start_http_server(runner, config.health_port)
+
+    try:
+        runner.run_forever()
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+
+    has_errors = any(r.get("errors") for r in runner.last_results)
+    return 1 if (config.scan_interval_minutes == 0 and has_errors) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

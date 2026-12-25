@@ -1,0 +1,939 @@
+from __future__ import annotations
+
+import logging
+import posixpath
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from app.arr_client import ArrClient, normalize_arr_path, normalize_tag_label
+from app.config import InstanceConfig, PathMapping
+from app.scanner import scan_library, to_arr_path
+
+logger = logging.getLogger(__name__)
+
+YEAR_RE = re.compile(r"(?:\((\d{4})\)|\b((?:19|20)\d{2})\b)")
+NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+TAG_ID_RE = re.compile(r"[\[{]\s*(tmdb|tvdb|imdb|tv)[-_:]?\s*(tt\d+|\d+)\s*[\]}]", re.IGNORECASE)
+STACKED_PART_RE = re.compile(r"[\s._-]+(?:cd|disc|disk|dvd|part|pt)[\s._-]*\d+$", re.IGNORECASE)
+RELEASE_NOISE_RE = re.compile(
+    r"\b(?:2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|"
+    r"hdtv|dvdrip|remux|x264|x265|h\.?264|h\.?265|hevc|av1|aac|ac3|dts|atmos|truehd|"
+    r"10bit|hdr|hdr10|dv|proper|repack|extended|unrated|directors\.?cut)\b.*",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class SyncSummary:
+    instance: str
+    arr_type: str
+    mode: str
+    dry_run: bool
+    scan_paths: list[str] = field(default_factory=list)
+    arr_roots: list[str] = field(default_factory=list)
+    discovered_roots: int = 0
+    discovered_media: int = 0
+    added_roots: list[str] = field(default_factory=list)
+    existing_roots: list[str] = field(default_factory=list)
+    pruned_roots: list[str] = field(default_factory=list)
+    imported_media: list[str] = field(default_factory=list)
+    already_in_arr: list[str] = field(default_factory=list)
+    skipped_media: list[str] = field(default_factory=list)
+    loose_files: list[str] = field(default_factory=list)
+    items: list[dict[str, Any]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "instance": self.instance,
+            "arr_type": self.arr_type,
+            "mode": self.mode,
+            "dry_run": self.dry_run,
+            "scan_paths": self.scan_paths,
+            "arr_roots": self.arr_roots,
+            "discovered_roots": self.discovered_roots,
+            "discovered_media": self.discovered_media,
+            "added_roots": self.added_roots,
+            "existing_roots": self.existing_roots,
+            "pruned_roots": self.pruned_roots,
+            "imported_media": self.imported_media,
+            "already_in_arr_count": len(self.already_in_arr),
+            "skipped_media": self.skipped_media,
+            "loose_files_count": len(self.loose_files),
+            "items": self.items,
+            "errors": self.errors,
+        }
+
+
+def _normalize_title(text: str) -> str:
+    return NON_ALNUM_RE.sub(" ", text.lower()).strip()
+
+
+def _extract_id_lookup_term(folder_name: str, arr_type: str) -> str | None:
+    """Extract explicit {tmdb-123}, [tvdb-123], {tv-123}, or {imdb-tt123} tags if present."""
+    match = TAG_ID_RE.search(folder_name)
+    if not match:
+        return None
+    provider = match.group(1).lower()
+    value = match.group(2)
+    if arr_type == "radarr" and provider in ("tmdb", "imdb"):
+        return f"{provider}:{value}"
+    if arr_type == "sonarr" and provider in ("tvdb", "tv", "imdb"):
+        norm_provider = "tvdb" if provider == "tv" else provider
+        return f"{norm_provider}:{value}"
+    return None
+
+
+def _format_bytes(num_bytes: int) -> str:
+    if num_bytes <= 0:
+        return "0 B"
+    units = ("B", "KB", "MB", "GB", "TB")
+    val = float(num_bytes)
+    for unit in units:
+        if val < 1024.0 or unit == units[-1]:
+            return f"{val:.1f} {unit}" if unit not in ("B", "KB") else f"{int(val)} {unit}"
+        val /= 1024.0
+    return f"{num_bytes} B"
+
+
+def _detect_quality(names: list[str]) -> str:
+    """Parse resolution, source/tier (Remux, WEB-DL, BluRay), and HDR from filenames/folder."""
+    hay = " ".join(names).lower()
+    res = ""
+    if re.search(r"\b(?:2160p|4k|uhd)\b", hay):
+        res = "2160p"
+    elif re.search(r"\b1080p\b", hay):
+        res = "1080p"
+    elif re.search(r"\b720p\b", hay):
+        res = "720p"
+    elif re.search(r"\b(?:480p|576p|sd)\b", hay):
+        res = "480p"
+
+    source = ""
+    if re.search(r"\bremux\b", hay):
+        source = "Remux"
+    elif re.search(r"\b(?:web[-_. ]?dl|webdl)\b", hay):
+        source = "WEB-DL"
+    elif re.search(r"\bweb[-_. ]?rip\b", hay):
+        source = "WEBRip"
+    elif re.search(r"\b(?:blu[-_. ]?ray|bdrip|brrip)\b", hay):
+        source = "BluRay"
+    elif re.search(r"\bhdtv\b", hay):
+        source = "HDTV"
+    elif re.search(r"\bdvd[-_. ]?rip\b", hay):
+        source = "DVDRip"
+
+    hdr = ""
+    if re.search(r"\b(?:dv|dovi|dolby[ ._-]?vision)\b", hay):
+        hdr = "DV"
+    elif re.search(r"\bhdr10\+\b", hay):
+        hdr = "HDR10+"
+    elif re.search(r"\bhdr10?\b", hay):
+        hdr = "HDR"
+
+    parts = [p for p in (res, source, hdr) if p]
+    return " ".join(parts) if parts else "Unknown"
+
+
+def _inspect_media_files(local_media_dir: str, instance: InstanceConfig) -> dict[str, Any]:
+    """Collect total video file size, file count, and detected quality for a media folder."""
+    import os
+    from app.scanner import is_sample_file
+
+    total_bytes = 0
+    file_count = 0
+    names: list[str] = [Path(local_media_dir).name]
+    try:
+        for _root, _dirs, files in os.walk(local_media_dir):
+            for fname in files:
+                if not fname.lower().endswith(instance.video_extensions):
+                    continue
+                if instance.ignore_samples and is_sample_file(fname):
+                    continue
+                fpath = Path(_root) / fname
+                try:
+                    total_bytes += fpath.stat().st_size
+                except OSError:
+                    pass
+                file_count += 1
+                if len(names) < 8:
+                    names.append(fname)
+    except OSError:
+        pass
+    return {
+        "size_bytes": total_bytes,
+        "size_human": _format_bytes(total_bytes),
+        "file_count": file_count,
+        "quality": _detect_quality(names),
+    }
+
+
+def _count_distinct_movie_files(local_media_dir: str, instance: InstanceConfig) -> int:
+    """Count distinct non-sample, non-stacked video files directly inside a movie folder."""
+    from app.scanner import is_sample_file
+
+    media_path = Path(local_media_dir)
+    if not media_path.is_dir():
+        return 0
+    stems: set[str] = set()
+    try:
+        for child in media_path.iterdir():
+            if not child.is_file():
+                continue
+            if child.suffix.lower() not in instance.video_extensions:
+                continue
+            if instance.ignore_samples and is_sample_file(child.name):
+                continue
+            stem = STACKED_PART_RE.sub("", child.stem).strip().lower()
+            stems.add(stem)
+    except OSError:
+        return 0
+    return len(stems)
+
+
+def _clean_lookup_term(folder_name: str) -> str:
+    cleaned = re.sub(r"[\[{].*?[\]}]", " ", folder_name)
+    cleaned = cleaned.replace(".", " ").replace("_", " ")
+    cleaned = RELEASE_NOISE_RE.sub("", cleaned)
+    return " ".join(cleaned.split()).strip()
+
+
+def _parse_folder_title_year(folder_name: str) -> tuple[str, int | None]:
+    cleaned = _clean_lookup_term(folder_name)
+    match = YEAR_RE.search(cleaned)
+    year = int(match.group(1) or match.group(2)) if match else None
+    title_part = YEAR_RE.sub("", cleaned)
+    return _normalize_title(title_part), year
+
+
+def _pick_best_match(
+    folder_name: str, results: list[dict[str, Any]], arr_type: str
+) -> dict[str, Any] | None:
+    if not results:
+        return None
+    if len(results) == 1:
+        return results[0]
+
+    target_title, target_year = _parse_folder_title_year(folder_name)
+    exact_matches: list[dict[str, Any]] = []
+    for item in results:
+        item_title = _normalize_title(item.get("title", ""))
+        item_year = item.get("year")
+        if item_title == target_title:
+            if target_year is not None and item_year == target_year:
+                return item
+            exact_matches.append(item)
+
+    if len(exact_matches) == 1:
+        return exact_matches[0]
+    return None
+
+
+def _lookup_folder(
+    client: ArrClient, folder_name: str, arr_type: str
+) -> tuple[dict[str, Any] | None, int]:
+    """Try explicit ID tag, then raw folder name, then cleaned release name."""
+    id_term = _extract_id_lookup_term(folder_name, arr_type)
+    if id_term:
+        results = client.lookup_media(id_term)
+        if results:
+            return results[0], len(results)
+
+    results = client.lookup_media(folder_name)
+    match = _pick_best_match(folder_name, results, arr_type)
+    if match:
+        return match, len(results)
+
+    cleaned = _clean_lookup_term(folder_name)
+    if cleaned and cleaned != folder_name:
+        results = client.lookup_media(cleaned)
+        match = _pick_best_match(folder_name, results, arr_type)
+        if match:
+            return match, len(results)
+
+    return None, len(results)
+
+
+def _resolve_quality_profile_id(
+    client: ArrClient, requested: str | int | None
+) -> int:
+    profiles = client.get_quality_profiles()
+    if not profiles:
+        raise RuntimeError("No quality profiles found in Arr instance")
+    if requested is None:
+        return int(profiles[0]["id"])
+    if isinstance(requested, int):
+        for p in profiles:
+            if int(p["id"]) == requested:
+                return requested
+        raise ValueError(f"Quality profile ID {requested} not found")
+    requested_lower = requested.lower()
+    for p in profiles:
+        if str(p.get("name", "")).lower() == requested_lower:
+            return int(p["id"])
+    raise ValueError(f"Quality profile '{requested}' not found")
+
+
+def _nesting_depth(arr_media_path: str, arr_base: str) -> int:
+    rel = posixpath.relpath(arr_media_path, arr_base)
+    if rel in (".", ""):
+        return 0
+    return len([part for part in rel.split("/") if part])
+
+
+def _read_tag_file(tag_file: Path) -> list[str]:
+    if not tag_file.is_file():
+        return []
+    tags: list[str] = []
+    try:
+        for raw_line in tag_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            for part in line.split(","):
+                label = normalize_tag_label(part)
+                if label and label not in tags:
+                    tags.append(label)
+    except OSError:
+        return []
+    return tags
+
+
+def collect_item_tags(
+    local_media_dir: str,
+    scan_base_resolved: str,
+    instance: InstanceConfig,
+    extra_tags: tuple[str, ...] = (),
+) -> list[str]:
+    """Collect normalized Arr tags from static config, library tags, parent category folders, and tag files."""
+    labels: list[str] = []
+
+    def add(raw: str) -> None:
+        label = normalize_tag_label(raw)
+        if label and label not in labels:
+            labels.append(label)
+
+    for t in instance.tags:
+        add(t)
+    for t in extra_tags:
+        add(t)
+
+    base_path = Path(scan_base_resolved)
+    media_path = Path(local_media_dir).resolve()
+    try:
+        rel_parts = media_path.relative_to(base_path).parts
+    except ValueError:
+        rel_parts = ()
+
+    # Parent category folders (all parts between scan_base and the media folder itself)
+    category_parts = rel_parts[:-1] if len(rel_parts) > 1 else ()
+    if instance.auto_tag_from_folders:
+        for part in category_parts:
+            add(part)
+
+    # Walk ancestor directories from scan_base down to media_path reading tag_file_name
+    if instance.tag_file_name:
+        current = base_path
+        for t in _read_tag_file(current / instance.tag_file_name):
+            add(t)
+        for part in rel_parts:
+            current = current / part
+            for t in _read_tag_file(current / instance.tag_file_name):
+                add(t)
+
+    return labels
+
+
+def sync_instance(
+    instance: InstanceConfig,
+    dry_run: bool = False,
+    request_timeout: int = 30,
+    selected_paths: set[str] | None = None,
+    library_filter: str | None = None,
+    ignored_paths: set[str] | None = None,
+) -> SyncSummary:
+    summary = SyncSummary(
+        instance=instance.name,
+        arr_type=instance.type,
+        mode=instance.mode,
+        dry_run=dry_run,
+        scan_paths=[pm.scan_path for pm in instance.paths],
+    )
+
+    client = ArrClient(
+        url=instance.url,
+        api_key=instance.api_key,
+        arr_type=instance.type,
+        timeout=request_timeout,
+    )
+
+    status = client.get_status()
+    logger.info(
+        "[%s] Connected to %s v%s (scanning %d path(s), mode=%s, dry_run=%s)",
+        instance.name,
+        status.get("appName", instance.type),
+        status.get("version", "unknown"),
+        len(instance.paths),
+        instance.mode,
+        dry_run,
+    )
+
+    existing_root_objs = client.get_root_folders()
+    existing_by_path = {
+        normalize_arr_path(rf["path"]): rf for rf in existing_root_objs
+    }
+    summary.arr_roots = sorted(existing_by_path.keys())
+
+    # Fetch existing media once across all scan paths for deduplication
+    existing_media = client.get_existing_media()
+    existing_by_media_path = {
+        normalize_arr_path(m["path"]): m for m in existing_media if m.get("path")
+    }
+    id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
+    existing_ids = {m[id_key] for m in existing_media if m.get(id_key) is not None}
+
+    profile_id: int | None = None
+    if instance.mode == "direct_import" or instance.auto_import:
+        profile_id = _resolve_quality_profile_id(client, instance.quality_profile)
+
+    tag_cache: dict[str, int] = {}
+    if not dry_run and (instance.tags or instance.auto_tag_from_folders or instance.tag_file_name):
+        try:
+            tag_cache = {
+                str(t.get("label", "")).lower(): int(t["id"])
+                for t in client.get_tags()
+                if t.get("label") and t.get("id") is not None
+            }
+        except requests.HTTPError:
+            tag_cache = {}
+
+    for mapping in instance.paths:
+        if library_filter and (mapping.library or instance.name).lower() != library_filter.lower():
+            continue
+        mapping_profile_id = profile_id
+        if mapping.quality_profile is not None and (instance.mode == "direct_import" or instance.auto_import):
+            mapping_profile_id = _resolve_quality_profile_id(client, mapping.quality_profile)
+        _sync_single_path(
+            client=client,
+            instance=instance,
+            mapping=mapping,
+            existing_by_path=existing_by_path,
+            existing_by_media_path=existing_by_media_path,
+            existing_ids=existing_ids,
+            profile_id=mapping_profile_id,
+            tag_cache=tag_cache,
+            selected_paths=selected_paths,
+            ignored_paths=ignored_paths,
+            dry_run=dry_run,
+            summary=summary,
+        )
+
+    # Refresh final root list for status reporting
+    if not dry_run:
+        summary.arr_roots = sorted(
+            normalize_arr_path(rf["path"]) for rf in client.get_root_folders()
+        )
+
+    logger.info(
+        "[%s] Done (mode=%s): %d media folders found (%d imported, %d already in %s, %d skipped), "
+        "%d root(s) added, %d error(s)",
+        instance.name,
+        instance.mode,
+        summary.discovered_media,
+        len(summary.imported_media),
+        len(summary.already_in_arr),
+        instance.type,
+        len(summary.skipped_media),
+        len(summary.added_roots),
+        len(summary.errors),
+    )
+    return summary
+
+
+def _sync_single_path(
+    client: ArrClient,
+    instance: InstanceConfig,
+    mapping: PathMapping,
+    existing_by_path: dict[str, dict[str, Any]],
+    existing_by_media_path: dict[str, dict[str, Any]],
+    existing_ids: set[Any],
+    profile_id: int | None,
+    tag_cache: dict[str, int],
+    selected_paths: set[str] | None,
+    ignored_paths: set[str] | None,
+    dry_run: bool,
+    summary: SyncSummary,
+) -> None:
+    logger.info(
+        "[%s] Scanning %s -> %s",
+        instance.name,
+        mapping.scan_path,
+        mapping.arr_path,
+    )
+
+    scan = scan_library(
+        scan_path=mapping.scan_path,
+        arr_type=instance.type,
+        video_extensions=instance.video_extensions,
+        exclude_dirs=instance.exclude_dirs,
+        ignore_samples=instance.ignore_samples,
+    )
+    summary.discovered_roots += len(scan.root_folders)
+    summary.discovered_media += sum(len(v) for v in scan.media_folders.values())
+    summary.loose_files.extend(scan.loose_files)
+
+    if scan.loose_files:
+        logger.warning(
+            "[%s] Found %d loose video file(s) directly inside %s; "
+            "Radarr/Sonarr require each movie/show in its own folder (use Manual Import for loose files).",
+            instance.name,
+            len(scan.loose_files),
+            mapping.scan_path,
+        )
+
+    scan_base_resolved = str(Path(mapping.scan_path).resolve())
+    arr_base = normalize_arr_path(mapping.arr_path)
+    effective_root = normalize_arr_path(mapping.root_folder or mapping.arr_path)
+
+    if instance.mode == "direct_import":
+        if instance.ensure_base_root:
+            if effective_root in existing_by_path:
+                if effective_root not in summary.existing_roots:
+                    summary.existing_roots.append(effective_root)
+            elif dry_run:
+                logger.info("[%s] [DRY RUN] Would ensure base root folder: %s", instance.name, effective_root)
+                if effective_root not in summary.added_roots:
+                    summary.added_roots.append(effective_root)
+            else:
+                try:
+                    rf = client.add_root_folder(effective_root)
+                    existing_by_path[effective_root] = rf
+                    summary.added_roots.append(effective_root)
+                    logger.info("[%s] Added base root folder: %s", instance.name, effective_root)
+                except requests.HTTPError as exc:
+                    msg = f"Failed to add base root folder '{effective_root}': {exc}"
+                    logger.error("[%s] %s", instance.name, msg)
+                    summary.errors.append(msg)
+
+        assert profile_id is not None
+        _auto_import_media(
+            client=client,
+            instance=instance,
+            mapping=mapping,
+            media_folders=scan.media_folders,
+            scan_base_resolved=scan_base_resolved,
+            fixed_root_folder=effective_root,
+            existing_by_media_path=existing_by_media_path,
+            existing_ids=existing_ids,
+            profile_id=profile_id,
+            tag_cache=tag_cache,
+            selected_paths=selected_paths,
+            ignored_paths=ignored_paths,
+            dry_run=dry_run,
+            summary=summary,
+        )
+    else:
+        discovered_arr_roots: set[str] = set()
+        for local_root in scan.root_folders:
+            arr_root = normalize_arr_path(
+                to_arr_path(local_root, scan_base_resolved, mapping.arr_path)
+            )
+            discovered_arr_roots.add(arr_root)
+
+            if arr_root in existing_by_path:
+                summary.existing_roots.append(arr_root)
+                logger.debug("[%s] Root folder already registered: %s", instance.name, arr_root)
+                continue
+
+            if dry_run:
+                logger.info("[%s] [DRY RUN] Would add root folder: %s", instance.name, arr_root)
+                summary.added_roots.append(arr_root)
+                continue
+
+            try:
+                rf = client.add_root_folder(arr_root)
+                existing_by_path[arr_root] = rf
+                summary.added_roots.append(arr_root)
+                logger.info("[%s] Added root folder: %s", instance.name, arr_root)
+            except requests.HTTPError as exc:
+                msg = f"Failed to add root folder '{arr_root}': {exc}"
+                logger.error("[%s] %s", instance.name, msg)
+                summary.errors.append(msg)
+
+        if instance.prune_empty_roots:
+            _prune_empty_roots(
+                client, instance, arr_base, existing_by_path, discovered_arr_roots, dry_run, summary
+            )
+
+        if instance.auto_import and profile_id is not None:
+            _auto_import_media(
+                client=client,
+                instance=instance,
+                mapping=mapping,
+                media_folders=scan.media_folders,
+                scan_base_resolved=scan_base_resolved,
+                fixed_root_folder=None,
+                existing_by_media_path=existing_by_media_path,
+                existing_ids=existing_ids,
+                profile_id=profile_id,
+                tag_cache=tag_cache,
+                selected_paths=selected_paths,
+                ignored_paths=ignored_paths,
+                dry_run=dry_run,
+                summary=summary,
+            )
+
+
+def _prune_empty_roots(
+    client: ArrClient,
+    instance: InstanceConfig,
+    arr_base: str,
+    existing_by_path: dict[str, dict[str, Any]],
+    discovered_arr_roots: set[str],
+    dry_run: bool,
+    summary: SyncSummary,
+) -> None:
+    existing_media = client.get_existing_media()
+    in_use_roots = {
+        normalize_arr_path(m.get("rootFolderPath", ""))
+        for m in existing_media
+        if m.get("rootFolderPath")
+    }
+
+    for rf_path, rf_obj in list(existing_by_path.items()):
+        if not (rf_path == arr_base or rf_path.startswith(arr_base + "/")):
+            continue
+        if rf_path in discovered_arr_roots or rf_path in in_use_roots:
+            continue
+        if dry_run:
+            logger.info("[%s] [DRY RUN] Would prune empty root folder: %s", instance.name, rf_path)
+            summary.pruned_roots.append(rf_path)
+            continue
+        try:
+            client.delete_root_folder(int(rf_obj["id"]))
+            existing_by_path.pop(rf_path, None)
+            summary.pruned_roots.append(rf_path)
+            logger.info("[%s] Pruned empty root folder: %s", instance.name, rf_path)
+        except requests.HTTPError as exc:
+            msg = f"Failed to prune root folder '{rf_path}': {exc}"
+            logger.error("[%s] %s", instance.name, msg)
+            summary.errors.append(msg)
+
+
+def _auto_import_media(
+    client: ArrClient,
+    instance: InstanceConfig,
+    mapping: PathMapping,
+    media_folders: dict[str, list[str]],
+    scan_base_resolved: str,
+    fixed_root_folder: str | None,
+    existing_by_media_path: dict[str, dict[str, Any]],
+    existing_ids: set[Any],
+    profile_id: int,
+    tag_cache: dict[str, int],
+    selected_paths: set[str] | None,
+    ignored_paths: set[str] | None,
+    dry_run: bool,
+    summary: SyncSummary,
+) -> None:
+    id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
+    arr_base = normalize_arr_path(mapping.arr_path)
+    library_label = mapping.library or instance.name
+
+    for local_root, local_media_dirs in media_folders.items():
+        arr_root = (
+            fixed_root_folder
+            if fixed_root_folder is not None
+            else normalize_arr_path(to_arr_path(local_root, scan_base_resolved, mapping.arr_path))
+        )
+        for local_media_dir in local_media_dirs:
+            arr_media_path = normalize_arr_path(
+                to_arr_path(local_media_dir, scan_base_resolved, mapping.arr_path)
+            )
+            if ignored_paths and arr_media_path in ignored_paths:
+                continue
+            folder_name = posixpath.basename(arr_media_path)
+            depth = _nesting_depth(arr_media_path, arr_root)
+            item_tags = collect_item_tags(
+                local_media_dir, scan_base_resolved, instance, extra_tags=mapping.tags
+            )
+            media_meta = _inspect_media_files(local_media_dir, instance)
+
+            if arr_media_path in existing_by_media_path:
+                existing_obj = existing_by_media_path[arr_media_path]
+                summary.already_in_arr.append(arr_media_path)
+                summary.items.append(
+                    {
+                        "folder_name": folder_name, "library": library_label, **media_meta,
+                        "arr_path": arr_media_path,
+                        "root_folder": arr_root,
+                        "depth": depth,
+                        "title": existing_obj.get("title", folder_name),
+                        "year": existing_obj.get("year"),
+                        "external_id": existing_obj.get(id_key),
+                        "id_key": id_key,
+                        "tags": item_tags,
+                        "status": "already_in_arr",
+                    }
+                )
+                continue
+
+            if instance.type == "radarr":
+                movie_file_count = _count_distinct_movie_files(local_media_dir, instance)
+                if movie_file_count >= 2:
+                    reason = (
+                        f"Contains {movie_file_count} separate movie files directly in one folder "
+                        "— Radarr requires each movie in its own subfolder."
+                    )
+                    logger.warning("[%s] Skipping '%s': %s", instance.name, arr_media_path, reason)
+                    summary.skipped_media.append(arr_media_path)
+                    summary.items.append(
+                        {
+                            "folder_name": folder_name, "library": library_label, **media_meta,
+                            "arr_path": arr_media_path,
+                            "root_folder": arr_root,
+                            "depth": depth,
+                            "title": None,
+                            "year": None,
+                            "external_id": None,
+                            "id_key": id_key,
+                            "tags": item_tags,
+                            "reason": reason,
+                            "status": "skipped",
+                        }
+                    )
+                    continue
+
+            try:
+                match, candidate_count = _lookup_folder(client, folder_name, instance.type)
+                if not match:
+                    logger.warning(
+                        "[%s] Ambiguous or no match for '%s' (%d candidates) — skipping import",
+                        instance.name,
+                        arr_media_path,
+                        candidate_count,
+                    )
+                    summary.skipped_media.append(arr_media_path)
+                    summary.items.append(
+                        {
+                            "folder_name": folder_name, "library": library_label, **media_meta,
+                            "arr_path": arr_media_path,
+                            "root_folder": arr_root,
+                            "depth": depth,
+                            "title": None,
+                            "year": None,
+                            "external_id": None,
+                            "id_key": id_key,
+                            "tags": item_tags,
+                            "status": "skipped",
+                        }
+                    )
+                    continue
+
+                if match.get(id_key) in existing_ids:
+                    logger.info(
+                        "[%s] Already in %s by %s=%s: '%s' — skipping",
+                        instance.name,
+                        instance.type,
+                        id_key,
+                        match.get(id_key),
+                        arr_media_path,
+                    )
+                    summary.already_in_arr.append(arr_media_path)
+                    summary.items.append(
+                        {
+                            "folder_name": folder_name, "library": library_label, **media_meta,
+                            "arr_path": arr_media_path,
+                            "root_folder": arr_root,
+                            "depth": depth,
+                            "title": match.get("title"),
+                            "year": match.get("year"),
+                            "external_id": match.get(id_key),
+                            "id_key": id_key,
+                            "tags": item_tags,
+                            "status": "already_in_arr",
+                        }
+                    )
+                    continue
+
+                if dry_run or (selected_paths is not None and arr_media_path not in selected_paths):
+                    if dry_run:
+                        logger.info(
+                            "[%s] [DRY RUN] Would import '%s' as '%s' (%s=%s, root=%s, tags=%s)",
+                            instance.name,
+                            arr_media_path,
+                            match.get("title"),
+                            id_key,
+                            match.get(id_key),
+                            arr_root,
+                            item_tags,
+                        )
+                        summary.imported_media.append(arr_media_path)
+                        existing_ids.add(match.get(id_key))
+                    summary.items.append(
+                        {
+                            "folder_name": folder_name, "library": library_label, **media_meta,
+                            "arr_path": arr_media_path,
+                            "root_folder": arr_root,
+                            "depth": depth,
+                            "title": match.get("title"),
+                            "year": match.get("year"),
+                            "external_id": match.get(id_key),
+                            "id_key": id_key,
+                            "tags": item_tags,
+                            "status": "would_import",
+                        }
+                    )
+                    continue
+
+                tag_ids = client.ensure_tags(item_tags, tag_cache=tag_cache) if item_tags else []
+                if instance.type == "radarr":
+                    client.add_movie(
+                        lookup_item=match,
+                        path=arr_media_path,
+                        root_folder_path=arr_root,
+                        quality_profile_id=profile_id,
+                        monitored=instance.monitored,
+                        search_on_add=instance.search_on_add,
+                        tags=tag_ids,
+                    )
+                else:
+                    client.add_series(
+                        lookup_item=match,
+                        path=arr_media_path,
+                        root_folder_path=arr_root,
+                        quality_profile_id=profile_id,
+                        monitored=instance.monitored,
+                        search_on_add=instance.search_on_add,
+                        tags=tag_ids,
+                    )
+                summary.imported_media.append(arr_media_path)
+                existing_ids.add(match.get(id_key))
+                existing_by_media_path[arr_media_path] = match
+                summary.items.append(
+                    {
+                        "folder_name": folder_name, "library": library_label, **media_meta,
+                        "arr_path": arr_media_path,
+                        "root_folder": arr_root,
+                        "depth": depth,
+                        "title": match.get("title"),
+                        "year": match.get("year"),
+                        "external_id": match.get(id_key),
+                        "id_key": id_key,
+                        "tags": item_tags,
+                        "status": "imported",
+                    }
+                )
+                logger.info(
+                    "[%s] Imported '%s' as '%s' (%s=%s, tags=%s)",
+                    instance.name,
+                    arr_media_path,
+                    match.get("title"),
+                    id_key,
+                    match.get(id_key),
+                    item_tags,
+                )
+            except requests.HTTPError as exc:
+                msg = f"Failed to import '{arr_media_path}': {exc}"
+                logger.error("[%s] %s", instance.name, msg)
+                summary.errors.append(msg)
+
+
+def import_single_item(
+    instance: InstanceConfig,
+    arr_path: str,
+    root_folder: str,
+    external_id: str,
+    tags: list[str] | None = None,
+    request_timeout: int = 30,
+) -> dict[str, Any]:
+    """Manually match and import a single skipped folder using an explicit TMDB/TVDB/IMDb ID."""
+    client = ArrClient(
+        url=instance.url,
+        api_key=instance.api_key,
+        arr_type=instance.type,
+        timeout=request_timeout,
+    )
+    cleaned_id = external_id.strip()
+    if ":" not in cleaned_id:
+        prefix = "imdb" if cleaned_id.lower().startswith("tt") else ("tmdb" if instance.type == "radarr" else "tvdb")
+        lookup_term = f"{prefix}:{cleaned_id}"
+    else:
+        lookup_term = cleaned_id
+
+    results = client.lookup_media(lookup_term)
+    if not results:
+        raise ValueError(f"No {instance.type} match found for '{lookup_term}'")
+
+    match = results[0]
+    profile_id = _resolve_quality_profile_id(client, instance.quality_profile)
+    tag_ids = client.ensure_tags(tags or []) if tags else []
+    norm_path = normalize_arr_path(arr_path)
+    norm_root = normalize_arr_path(root_folder)
+
+    if instance.type == "radarr":
+        client.add_movie(
+            lookup_item=match,
+            path=norm_path,
+            root_folder_path=norm_root,
+            quality_profile_id=profile_id,
+            monitored=instance.monitored,
+            search_on_add=instance.search_on_add,
+            tags=tag_ids,
+        )
+    else:
+        client.add_series(
+            lookup_item=match,
+            path=norm_path,
+            root_folder_path=norm_root,
+            quality_profile_id=profile_id,
+            monitored=instance.monitored,
+            search_on_add=instance.search_on_add,
+            tags=tag_ids,
+        )
+    id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
+    return {
+        "title": match.get("title"),
+        "year": match.get("year"),
+        "external_id": match.get(id_key),
+        "arr_path": norm_path,
+        "root_folder": norm_root,
+        "tags": tags or [],
+    }
+
+
+def remove_single_item(
+    instance: InstanceConfig,
+    arr_path: str,
+    request_timeout: int = 30,
+) -> dict[str, Any]:
+    """Unregister a single movie or series from Radarr/Sonarr (deleteFiles=false)."""
+    client = ArrClient(
+        url=instance.url,
+        api_key=instance.api_key,
+        arr_type=instance.type,
+        timeout=request_timeout,
+    )
+    norm_path = normalize_arr_path(arr_path)
+    items = client.get_existing_media()
+    target = next(
+        (m for m in items if m.get("path") and normalize_arr_path(m["path"]) == norm_path),
+        None,
+    )
+    if target is None:
+        return {"removed": False, "arr_path": norm_path, "reason": "Not currently in Arr"}
+    arr_id = int(target["id"])
+    if instance.type == "radarr":
+        client.delete_movie(arr_id)
+    else:
+        client.delete_series(arr_id)
+    return {
+        "removed": True,
+        "arr_id": arr_id,
+        "title": target.get("title", ""),
+        "arr_path": norm_path,
+    }

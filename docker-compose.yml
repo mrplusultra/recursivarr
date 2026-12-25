@@ -1,0 +1,39 @@
+services:
+  recursivarr:
+    build: .
+    container_name: recursivarr
+    restart: unless-stopped
+    environment:
+      - TZ=America/New_York
+      - DRY_RUN=true                    # Set to false after verifying logs
+      - SCAN_INTERVAL_MINUTES=60        # Set to 0 to run once and exit
+      - LOG_LEVEL=INFO
+      - HEALTH_PORT=8787
+
+      # --- Radarr (omit if not using Radarr) ---
+      - RADARR_URL=http://radarr:7878
+      - RADARR_API_KEY=your_radarr_api_key
+      - RADARR_SCAN_PATHS=/movies       # Comma-separated for multiple paths (e.g. /movies,/movies-4k)
+      - RADARR_ARR_PATHS=/movies        # Matching paths as seen inside the Radarr container
+      - RADARR_MODE=direct_import       # Imports deep subfolders directly (no extra root folders)
+      - RADARR_QUALITY_PROFILE=HD-1080p # Name or numeric ID (optional; defaults to first profile)
+      - RADARR_MONITORED=true
+      - RADARR_SEARCH_ON_ADD=false
+
+      # --- Sonarr (omit if not using Sonarr) ---
+      - SONARR_URL=http://sonarr:8989
+      - SONARR_API_KEY=your_sonarr_api_key
+      - SONARR_SCAN_PATHS=/tv           # Comma-separated for multiple paths (e.g. /tv,/anime)
+      - SONARR_ARR_PATHS=/tv            # Matching paths as seen inside the Sonarr container
+      - SONARR_MODE=direct_import       # Imports deep subfolders directly (no extra root folders)
+      - SONARR_QUALITY_PROFILE=HD-1080p # Name or numeric ID (optional; defaults to first profile)
+      - SONARR_MONITORED=true
+      - SONARR_SEARCH_ON_ADD=false
+    volumes:
+      # Mount media libraries read-only (:ro) so the scanner can never modify files
+      - /mnt/user/data/media/movies:/movies:ro
+      - /mnt/user/data/media/tv:/tv:ro
+      # Optional: mount a config directory for multi-instance YAML configuration
+      # - ./config:/config:ro
+    ports:
+      - "8787:8787"

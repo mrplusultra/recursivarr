@@ -1,0 +1,1917 @@
+from __future__ import annotations
+
+UI_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recursivarr — Recursive Media Importer for Radarr &amp; Sonarr</title>
+  <style>
+    :root {
+      --bg: #111318;
+      --panel: #1a1d24;
+      --panel-2: #222631;
+      --border: #2c3140;
+      --text: #e6e9f0;
+      --muted: #939bb0;
+      --radarr: #ffc230;
+      --sonarr: #35c5f4;
+      --accent: #7c6cf6;
+      --green: #2ecc71;
+      --amber: #f39c12;
+      --red: #e74c3c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--sonarr));
+      display: grid; place-items: center;
+      font-weight: 800; color: #0e1015; font-size: 18px;
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .brand .sub { font-size: 12px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { background: #2b3040; border-color: #464e66; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover:not(:disabled) { background: #6b5be6; }
+    button.danger { background: rgba(231, 76, 60, 0.14); border-color: rgba(231, 76, 60, 0.4); color: #f58a7e; }
+    button.danger:hover:not(:disabled) { background: rgba(231, 76, 60, 0.26); }
+    button.sm { padding: 4px 10px; font-size: 12px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.2px;
+      white-space: nowrap;
+    }
+    .pill.green { background: rgba(46, 204, 113, 0.15); color: var(--green); border: 1px solid rgba(46, 204, 113, 0.35); }
+    .pill.amber { background: rgba(243, 156, 18, 0.15); color: var(--amber); border: 1px solid rgba(243, 156, 18, 0.35); }
+    .pill.muted { background: rgba(147, 155, 176, 0.14); color: var(--muted); border: 1px solid var(--border); }
+    .pill.red { background: rgba(231, 76, 60, 0.15); color: var(--red); border: 1px solid rgba(231, 76, 60, 0.35); }
+    .pill.radarr { background: rgba(255, 194, 48, 0.14); color: var(--radarr); border: 1px solid rgba(255, 194, 48, 0.35); }
+    .pill.sonarr { background: rgba(53, 197, 244, 0.14); color: var(--sonarr); border: 1px solid rgba(53, 197, 244, 0.35); }
+    .pill.accent { background: rgba(124, 108, 246, 0.16); color: #b8afff; border: 1px solid rgba(124, 108, 246, 0.38); }
+    .tag-chip {
+      display: inline-block;
+      padding: 1px 7px; border-radius: 5px;
+      font-size: 11px; font-weight: 600;
+      background: rgba(53, 197, 244, 0.12); color: #8adcf8;
+      border: 1px solid rgba(53, 197, 244, 0.28);
+      margin: 1px 3px 1px 0;
+    }
+
+    main { max-width: 1260px; margin: 0 auto; padding: 18px 24px 48px; }
+    .status-strip {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; font-size: 12px; color: var(--muted);
+      margin-bottom: 14px;
+    }
+    .grid-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 16px;
+    }
+    .card .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+    .card .value { font-size: 24px; font-weight: 700; margin-top: 2px; }
+    .card .hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .tabs-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; border-bottom: 1px solid var(--border);
+      margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .tab {
+      background: transparent; border: none; border-bottom: 2px solid transparent;
+      border-radius: 0; padding: 9px 14px; color: var(--muted); font-size: 13px;
+    }
+    .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .search-bar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;
+    }
+    .search-bar input[type="text"] { flex: 1; min-width: 240px; }
+    .filter-group { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+    .filter-btn {
+      padding: 5px 11px; font-size: 12px; border-radius: 999px;
+      background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+    }
+    .filter-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .filter-btn.active.radarr { background: rgba(255, 194, 48, 0.22); border-color: var(--radarr); color: var(--radarr); }
+    .filter-btn.active.sonarr { background: rgba(53, 197, 244, 0.22); border-color: var(--sonarr); color: var(--sonarr); }
+
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; margin-bottom: 16px; overflow: hidden;
+    }
+    .panel-header {
+      padding: 11px 16px; background: var(--panel-2);
+      border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 10px;
+    }
+    .panel-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+    .panel-body { padding: 14px 16px; }
+
+    .root-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center; }
+    .chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px; background: #14171f; border: 1px solid var(--border);
+      padding: 3px 9px; border-radius: 6px; color: #c7d0e6;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.45px;
+      color: var(--muted); font-weight: 600;
+    }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #c7d0e6; word-break: break-all; }
+    .depth { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(124, 108, 246, 0.16); color: #b8afff; white-space: nowrap; }
+
+    .arr-mock { border-radius: 10px; border: 1px solid var(--border); overflow: hidden; background: #181a20; margin-bottom: 16px; }
+    .arr-topbar { padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 14px; }
+    .arr-topbar.radarr { background: #262115; border-bottom: 2px solid var(--radarr); color: var(--radarr); }
+    .arr-topbar.sonarr { background: #13232b; border-bottom: 2px solid var(--sonarr); color: var(--sonarr); }
+    .arr-section { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .arr-section:last-child { border-bottom: none; }
+    .arr-section h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .field .help { font-size: 11px; color: var(--muted); }
+    .input-row { display: flex; gap: 6px; align-items: center; }
+    .input-row input { flex: 1; }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+    .check-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+
+    textarea, input[type="text"], input[type="password"], input[type="url"], select {
+      background: #14171f; color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 8px 10px; font-size: 13px;
+    }
+    textarea { width: 100%; min-height: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .notice {
+      padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 12px;
+      background: rgba(124, 108, 246, 0.12); border: 1px solid rgba(124, 108, 246, 0.35); color: #d5d0ff;
+    }
+    .notice.ok { background: rgba(46, 204, 113, 0.12); border-color: rgba(46, 204, 113, 0.35); color: #9ff0bf; }
+    .notice.err { background: rgba(231, 76, 60, 0.12); border-color: rgba(231, 76, 60, 0.35); color: #f7a69d; }
+    .empty { color: var(--muted); font-size: 13px; padding: 14px 0; }
+    .wizard {
+      background: linear-gradient(135deg, rgba(124,108,246,0.14), rgba(53,197,244,0.08));
+      border: 1px solid rgba(124,108,246,0.4); border-radius: 12px; padding: 20px; margin-bottom: 16px;
+    }
+    .wizard-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+    .wizard-step { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .wizard-step strong { display: block; font-size: 13px; margin-bottom: 4px; }
+    .wizard-step span { font-size: 12px; color: var(--muted); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.68);
+      display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      width: 100%; max-width: 560px; max-height: 82vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head {
+      padding: 14px 18px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 15px;
+    }
+    .modal-body { padding: 16px 18px; overflow-y: auto; font-size: 13px; }
+    .modal-foot {
+      padding: 12px 18px; border-top: 1px solid var(--border); background: var(--panel-2);
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+    .dir-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border-radius: 7px; cursor: pointer;
+      border: 1px solid transparent; margin-bottom: 4px;
+    }
+    .dir-item:hover { background: var(--panel-2); border-color: var(--border); }
+    .fix-inline { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .fix-inline input { padding: 4px 8px; font-size: 12px; width: 145px; }
+
+    /* Setup Wizard */
+    .modal.wide { max-width: 720px; }
+    .wiz-steps { display: flex; gap: 8px; margin-bottom: 16px; }
+    .wiz-step {
+      flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px;
+    }
+    .wiz-step .num {
+      width: 20px; height: 20px; border-radius: 50%; background: var(--panel-2);
+      display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 11px;
+    }
+    .wiz-step.active { border-color: var(--accent); color: var(--text); background: rgba(124, 108, 246, 0.12); }
+    .wiz-step.active .num { background: var(--accent); color: #fff; }
+    .wiz-step.done { border-color: rgba(46, 204, 113, 0.4); color: var(--green); }
+    .wiz-step.done .num { background: rgba(46, 204, 113, 0.25); color: var(--green); }
+    .wiz-pane { display: none; }
+    .wiz-pane.active { display: block; }
+    .wiz-lib-row {
+      display: grid; grid-template-columns: 0.9fr 1fr 1.5fr 0.9fr 0.8fr auto; gap: 8px; align-items: center;
+      padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); margin-bottom: 8px;
+    }
+    .wiz-lib-row input, .wiz-lib-row select { width: 100%; padding: 6px 8px; font-size: 12px; }
+    .wiz-tip {
+      background: rgba(124, 108, 246, 0.08); border: 1px solid rgba(124, 108, 246, 0.25);
+      border-radius: 8px; padding: 10px 12px; font-size: 12px; color: var(--text); margin-bottom: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">R</div>
+      <div>
+        <h1>Recursivarr</h1>
+        <div class="sub">Deep recursive importer for Radarr &amp; Sonarr — zero extra root folders</div>
+      </div>
+    </div>
+    <div class="actions">
+      <span id="mode-pill" class="pill muted">Loading...</span>
+      <button onclick="openSetupWizard()">Setup Wizard</button>
+      <button id="btn-dry" onclick="triggerDryRun()">Dry Run Scan</button>
+      <button id="btn-import-sel" class="primary" onclick="openImportModal()" disabled>Import Selected (0)</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="status-strip">
+      <div id="scan-timestamps">Waiting for first scan...</div>
+      <div id="scan-live-indicator"></div>
+    </div>
+
+    <div id="onboarding-wizard"></div>
+
+    <div class="grid-stats" id="kpi-strip">
+      <div class="card">
+        <div class="label">Configured Apps</div>
+        <div class="value" id="stat-apps">—</div>
+        <div class="hint" id="stat-apps-hint">Radarr / Sonarr</div>
+      </div>
+      <div class="card">
+        <div class="label">Scan Paths</div>
+        <div class="value" id="stat-paths">—</div>
+        <div class="hint">Walked recursively to any depth</div>
+      </div>
+      <div class="card">
+        <div class="label">Media Folders Found</div>
+        <div class="value" id="stat-media">—</div>
+        <div class="hint" id="stat-media-hint">Ready / imported</div>
+      </div>
+      <div class="card">
+        <div class="label">Root Folders in Arr</div>
+        <div class="value" id="stat-roots">—</div>
+        <div class="hint">Zero extra subfolder roots</div>
+      </div>
+    </div>
+
+    <div class="tabs-bar">
+      <div class="tabs">
+        <button class="tab active" data-tab="discovered" onclick="switchTab('discovered', this)">Discover &amp; Import</button>
+        <button class="tab" data-tab="radarr-preview" onclick="switchTab('radarr-preview', this)">Radarr Preview</button>
+        <button class="tab" data-tab="sonarr-preview" onclick="switchTab('sonarr-preview', this)">Sonarr Preview</button>
+        <button class="tab" data-tab="connections" onclick="switchTab('connections', this)">Connections &amp; Tags</button>
+        <button class="tab" data-tab="settings" onclick="switchTab('settings', this)">Settings</button>
+      </div>
+      <button class="tab" data-tab="simulator" onclick="switchTab('simulator', this)" style="font-size:12px;">Tools: Path Tester</button>
+    </div>
+
+    <!-- TAB 1: DISCOVER & IMPORT -->
+    <section id="tab-discovered" class="tab-panel active">
+      <div class="search-bar">
+        <input id="search-input" type="text" placeholder="Search across Radarr &amp; Sonarr by title, path, tag, quality (4k/remux/web-dl), or ID..." oninput="renderDiscovered()" />
+        <div class="filter-group">
+          <button class="filter-btn active" id="filter-all" onclick="setArrFilter('all')">All Arrs</button>
+          <button class="filter-btn radarr" id="filter-radarr" onclick="setArrFilter('radarr')">Radarr</button>
+          <button class="filter-btn sonarr" id="filter-sonarr" onclick="setArrFilter('sonarr')">Sonarr</button>
+        </div>
+        <select id="status-filter" onchange="renderDiscovered()">
+          <option value="all">All Statuses</option>
+          <option value="would_import">Ready to Import</option>
+          <option value="imported">Imported</option>
+          <option value="already_in_arr">Already in Arr</option>
+          <option value="skipped">Needs Match (Skipped)</option>
+        </select>
+        <span id="search-count" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div id="library-filter-bar" class="root-chips" style="margin-bottom:14px;"></div>
+      <div id="discovered-container"><div class="empty">Loading scan results...</div></div>
+    </section>
+
+    <!-- TAB 2: RADARR PREVIEW -->
+    <section id="tab-radarr-preview" class="tab-panel">
+      <div class="notice">
+        Preview of how <strong>Radarr</strong> looks after Recursivarr runs: only your top-level Root Folder(s), with every nested movie tracked at its exact on-disk path and tagged automatically.
+      </div>
+      <div id="radarr-preview-container"></div>
+    </section>
+
+    <!-- TAB 3: SONARR PREVIEW -->
+    <section id="tab-sonarr-preview" class="tab-panel">
+      <div class="notice">
+        Preview of how <strong>Sonarr</strong> looks after Recursivarr runs: only your top-level Root Folder(s), with every nested TV show tracked at its exact on-disk path and tagged automatically.
+      </div>
+      <div id="sonarr-preview-container"></div>
+    </section>
+
+    <!-- TAB 4: CONNECTIONS, TAGS & MANUAL ENTRY -->
+    <section id="tab-connections" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Add or Edit Radarr / Sonarr Connection</div>
+          <span style="font-size:12px;color:var(--muted);">Saved to <code>/config/config.yml</code></span>
+        </div>
+        <div class="panel-body">
+          <div id="conn-feedback"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>App Type</label>
+              <select id="cfg-type" onchange="onTypeChange()">
+                <option value="radarr">Radarr (Movies)</option>
+                <option value="sonarr">Sonarr (TV Shows)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Instance Name</label>
+              <input id="cfg-name" type="text" placeholder="radarr" value="radarr" />
+            </div>
+            <div class="field">
+              <label>Arr URL (Unraid IP + Port)</label>
+              <input id="cfg-url" type="url" placeholder="http://YOUR-SERVER-IP:7878" />
+            </div>
+            <div class="field">
+              <label>API Key (Settings &rarr; General in Arr)</label>
+              <input id="cfg-apikey" type="password" placeholder="Paste API key (blank keeps existing on edit)" />
+            </div>
+            <div class="field">
+              <label>Scan Path(s) inside Recursivarr</label>
+              <div class="input-row">
+                <input id="cfg-scan-paths" type="text" list="mounted-paths-list" placeholder="/movies" value="/movies" />
+                <button type="button" class="sm" onclick="openFolderBrowser('cfg-scan-paths')">Browse...</button>
+              </div>
+              <div class="help">Pick from mounted Docker paths or comma-separate multiple paths</div>
+            </div>
+            <div class="field">
+              <label>Matching Path(s) inside Radarr / Sonarr</label>
+              <input id="cfg-arr-paths" type="text" list="mounted-roots-list" placeholder="/movies (blank = same as scan path)" />
+              <div class="help">Must match the container path seen by Radarr/Sonarr on Unraid</div>
+            </div>
+            <div class="field">
+              <label>Quality Profile</label>
+              <select id="cfg-profile-select" onchange="syncProfileInput()">
+                <option value="">(Test Connection to load profiles, or type below)</option>
+              </select>
+              <input id="cfg-profile" type="text" placeholder="e.g. HD-1080p (blank = Arr default)" />
+            </div>
+            <div class="field">
+              <label>Import Mode</label>
+              <select id="cfg-mode">
+                <option value="direct_import">Direct Import (Recommended — 0 extra roots)</option>
+                <option value="register_roots">Register Subfolder Roots (Legacy)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;margin-bottom:12px;">
+            <div style="font-weight:700;font-size:13px;margin-bottom:10px;">Tagging &amp; Tag File Settings</div>
+            <div class="form-grid">
+              <div class="field">
+                <label class="check-row" style="margin-top:4px;">
+                  <input id="cfg-auto-tag" type="checkbox" checked />
+                  <span>Auto-tag from parent category folders</span>
+                </label>
+                <div class="help">Turns <code>/movies/animation/anime/Movie</code> into tags <code>animation</code>, <code>anime</code></div>
+              </div>
+              <div class="field">
+                <label>Tag File Name (optional)</label>
+                <input id="cfg-tag-file" type="text" value=".recursivarr-tags" placeholder=".recursivarr-tags (blank to disable)" />
+                <div class="help">Place this file in any category folder with comma/newline tags to tag all media inside</div>
+              </div>
+              <div class="field">
+                <label>Default Static Tags (optional)</label>
+                <input id="cfg-tags" type="text" placeholder="e.g. recursivarr, imported" />
+                <div class="help">Applied to every item imported for this instance</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="testConnection()">Test Connection &amp; Load Profiles</button>
+            <button class="primary" onclick="saveInstance()">Save Connection &amp; Dry Run</button>
+            <button onclick="resetConnForm()">Clear Form</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Plex-Style Libraries (Separate Scan Paths &amp; Categories)</div>
+          <span style="font-size:12px;color:var(--muted);">Group folders like <code>Anime</code>, <code>Live Action</code>, or <code>4K</code> with custom profiles &amp; tags</span>
+        </div>
+        <div class="panel-body">
+          <div id="lib-feedback"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Library Name</label>
+              <input id="lib-name" type="text" placeholder="e.g. Anime, Live Action Movies, Western Animation" />
+            </div>
+            <div class="field">
+              <label>Target Arr Instance</label>
+              <select id="lib-instance"></select>
+            </div>
+            <div class="field">
+              <label>Scan Path</label>
+              <div class="input-row">
+                <input id="lib-scan-path" type="text" list="mounted-paths-list" placeholder="/movies/animation/anime" />
+                <button type="button" class="sm" onclick="openFolderBrowser('lib-scan-path')">Browse...</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Arr Root Folder (optional)</label>
+              <input id="lib-root-folder" type="text" list="mounted-roots-list" placeholder="e.g. /movies (keeps single top-level root)" />
+            </div>
+            <div class="field">
+              <label>Quality Profile Override (optional)</label>
+              <input id="lib-profile" type="text" placeholder="e.g. Anime-1080p (blank = instance default)" />
+            </div>
+            <div class="field">
+              <label>Library Tags (optional)</label>
+              <input id="lib-tags" type="text" placeholder="e.g. anime, subbed" />
+            </div>
+          </div>
+          <div style="margin-bottom:14px;">
+            <button class="primary" onclick="addLibrary()">Add Library Path &amp; Dry Run</button>
+          </div>
+          <div id="libraries-list"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Configured Connections</div>
+          <span id="conn-count" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+        <div class="panel-body" id="connections-list"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Manual One-Off Folder Scan</div>
+          <span style="font-size:12px;color:var(--muted);">Scan a single subfolder on demand</span>
+        </div>
+        <div class="panel-body">
+          <div class="form-grid">
+            <div class="field">
+              <label>Target Instance</label>
+              <select id="man-instance"></select>
+            </div>
+            <div class="field">
+              <label>Folder Path to Scan</label>
+              <div class="input-row">
+                <input id="man-scan-path" type="text" placeholder="/movies/animation/anime" />
+                <button type="button" class="sm" onclick="openFolderBrowser('man-scan-path')">Browse...</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Arr Path (blank = same)</label>
+              <input id="man-arr-path" type="text" placeholder="/movies/animation/anime" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <button onclick="runManualScan(true)">Dry Run This Path</button>
+            <button class="primary" onclick="runManualScan(false)">Import This Path Now</button>
+          </div>
+          <div id="man-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS & IGNORED PATHS -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Global Scanner Settings</div>
+          <span style="font-size:12px;color:var(--muted);">Saved to <code>/config/config.yml</code></span>
+        </div>
+        <div class="panel-body">
+          <div id="settings-feedback"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Scan Interval (minutes, 0 = manual only)</label>
+              <input id="set-interval" type="number" min="0" value="60" />
+            </div>
+            <div class="field">
+              <label>Log Level</label>
+              <select id="set-loglevel">
+                <option value="INFO">INFO</option>
+                <option value="DEBUG">DEBUG</option>
+                <option value="WARNING">WARNING</option>
+              </select>
+            </div>
+          </div>
+          <div style="margin-bottom:14px;">
+            <label class="checkbox-row"><input id="set-dryrun" type="checkbox" /> Default scheduled scans to Dry Run (safe preview mode — nothing written automatically)</label>
+          </div>
+          <button class="primary" onclick="saveSettings()">Save Settings</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Ignored / Excluded Media Paths</div>
+          <span id="ignored-count" style="font-size:12px;color:var(--muted);">0 ignored</span>
+        </div>
+        <div class="panel-body">
+          <p style="margin-top:0;font-size:13px;color:var(--muted);">
+            Paths listed here are skipped by Recursivarr so Radarr &amp; Sonarr never re-import them. Your actual files on disk are never touched.
+          </p>
+          <div style="display:flex;gap:8px;margin-bottom:12px;">
+            <input id="add-ignore-input" type="text" list="mounted-paths-list" placeholder="/movies/live action/action/Some Movie (2020)" style="flex:1;" />
+            <button type="button" class="sm" onclick="openFolderBrowser('add-ignore-input')">Browse...</button>
+            <button type="button" class="primary sm" onclick="addIgnoredPath()">Add to Ignore List</button>
+          </div>
+          <div id="ignored-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: TOOLS - PATH TESTER -->
+    <section id="tab-simulator" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Test Any Folder Layout (Dry Simulator)</div>
+        </div>
+        <div class="panel-body">
+          <p style="margin-top:0;font-size:13px;color:var(--muted);">
+            Paste paths from Unraid to confirm Recursivarr extracts the exact Movie or TV Show folders you expect—without touching Radarr or Sonarr.
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <select id="sim-type">
+              <option value="radarr">Radarr (Movies)</option>
+              <option value="sonarr">Sonarr (TV Shows)</option>
+            </select>
+            <input id="sim-base" type="text" value="/movies" style="min-width:220px;" />
+            <button class="primary" onclick="runSimulator()">Test Paths</button>
+          </div>
+          <textarea id="sim-paths">/movies/animation/anime/Akira (1988)/Akira.mkv
+/movies/animation/western animation/Toy Story (1995)/Toy Story.mkv
+/movies/live action/sci-fi/Dune (2021)/Dune.2160p.mkv
+/movies/live action/action/Die Hard (1988)/Featurettes/making-of.mkv</textarea>
+          <div id="sim-output" style="margin-top:14px;"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="mounted-paths-list"></datalist>
+  <datalist id="mounted-roots-list"></datalist>
+
+  <!-- CONFIRM IMPORT MODAL -->
+  <div class="modal-backdrop" id="import-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Confirm Live Import</span>
+        <button class="sm" onclick="closeModal('import-modal')">Close</button>
+      </div>
+      <div class="modal-body" id="import-modal-body"></div>
+      <div class="modal-foot">
+        <button onclick="closeModal('import-modal')">Cancel</button>
+        <button class="primary" id="btn-confirm-import" onclick="confirmLiveImport()">Import Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOLDER BROWSER MODAL -->
+  <div class="modal-backdrop" id="browse-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Browse Mounted Folders</span>
+        <button class="sm" onclick="closeModal('browse-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+          <code id="browse-current" class="mono" style="font-size:13px;">/</code>
+          <button class="sm" id="browse-up" onclick="browseUp()">Up One Level</button>
+        </div>
+        <div id="browse-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('browse-modal')">Cancel</button>
+        <button class="primary" onclick="selectCurrentBrowsePath()">Use Current Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FIRST-TIME SETUP WIZARD MODAL -->
+  <div class="modal-backdrop" id="setup-wizard-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span>First-Time Setup Wizard</span>
+        <button class="sm" onclick="closeModal('setup-wizard-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="wiz-steps">
+          <div class="wiz-step active" id="wiz-ind-1"><span class="num">1</span>Connect Arr</div>
+          <div class="wiz-step" id="wiz-ind-2"><span class="num">2</span>Libraries</div>
+          <div class="wiz-step" id="wiz-ind-3"><span class="num">3</span>Tags &amp; Rules</div>
+          <div class="wiz-step" id="wiz-ind-4"><span class="num">4</span>Finish</div>
+        </div>
+
+        <!-- STEP 1: CONNECT -->
+        <div class="wiz-pane active" id="wiz-step-1">
+          <div class="wiz-tip">
+            <strong>How to connect:</strong> In Radarr or Sonarr, open <strong>Settings &rarr; General &rarr; Security</strong> and copy your <strong>API Key</strong>. Use your Unraid server IP (e.g. <code>http://YOUR-SERVER-IP:7878</code> for Radarr or <code>:8989</code> for Sonarr).
+          </div>
+          <div id="wiz-staged-apps" class="root-chips" style="margin-bottom:10px;"></div>
+          <div id="wiz-conn-feedback"></div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Which App Are You Connecting?</label>
+              <select id="wiz-type" onchange="onWizTypeChange()">
+                <option value="radarr">Radarr (Movies)</option>
+                <option value="sonarr">Sonarr (TV Shows)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Connection Name</label>
+              <input id="wiz-name" type="text" value="radarr" placeholder="e.g. radarr, sonarr, sonarr-anime" />
+            </div>
+            <div class="field">
+              <label>App URL</label>
+              <input id="wiz-url" type="url" placeholder="http://YOUR-SERVER-IP:7878" />
+            </div>
+            <div class="field">
+              <label>API Key</label>
+              <input id="wiz-apikey" type="password" placeholder="Paste your Arr API key" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button type="button" onclick="wizTestConnection()">Test Connection &amp; Load Profiles</button>
+            <button type="button" class="primary" onclick="wizAddAnotherOnStep1()">+ Add Another Arr (Sonarr / Radarr)</button>
+          </div>
+        </div>
+
+        <!-- STEP 2: LIBRARIES -->
+        <div class="wiz-pane" id="wiz-step-2">
+          <div class="wiz-tip">
+            <strong>Organize like Plex:</strong> Either scan your whole root folder (<code>/movies</code> or <code>/tv</code>) as one library, or split it into named libraries like <strong>Anime</strong>, <strong>Western Animation</strong>, and <strong>Live Action</strong>—while keeping a single top-level Root Folder in Radarr/Sonarr.
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            <select id="wiz-root-select" onchange="onWizRootSelect()" style="min-width:170px;">
+              <option value="">Pick mounted root...</option>
+            </select>
+            <input id="wiz-base-path" type="text" list="mounted-paths-list" value="/movies" style="flex:1;min-width:160px;" placeholder="/movies or /tv" />
+            <button type="button" class="sm" onclick="openFolderBrowser('wiz-base-path')">Browse...</button>
+            <button type="button" class="sm primary" onclick="wizAutoDetectLibraries()">Auto-Detect Libraries</button>
+            <button type="button" class="sm" onclick="wizUseSingleRoot()">Use Single Root</button>
+          </div>
+          <div id="wiz-lib-feedback"></div>
+          <div style="display:grid;grid-template-columns:0.9fr 1fr 1.5fr 0.9fr 0.8fr auto;gap:8px;font-size:11px;color:var(--muted);padding:0 8px 4px;text-transform:uppercase;letter-spacing:0.04em;">
+            <div>App</div><div>Library Name</div><div>Scan Path</div><div>Arr Root</div><div>Tags</div><div></div>
+          </div>
+          <div id="wiz-libs-container"></div>
+          <button type="button" class="sm" onclick="wizAddLibraryRow('', '', '', '')">+ Add Another Library</button>
+        </div>
+
+        <!-- STEP 3: TAGS & DEFAULTS -->
+        <div class="wiz-pane" id="wiz-step-3">
+          <div class="wiz-tip">
+            <strong>Smart Tags:</strong> Recursivarr can automatically tag imported movies/shows from their parent folders (e.g. <code>/movies/animation/anime/</code> &rarr; <code>animation</code>, <code>anime</code>) and any <code>.recursivarr-tags</code> file you drop inside a folder.
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Default Quality Profile</label>
+              <select id="wiz-profile-select" onchange="document.getElementById('wiz-profile').value=this.value">
+                <option value="">(Use Arr default, or type below)</option>
+              </select>
+              <input id="wiz-profile" type="text" placeholder="e.g. HD-1080p (optional)" />
+            </div>
+            <div class="field">
+              <label>Tag File Name</label>
+              <input id="wiz-tag-file" type="text" value=".recursivarr-tags" />
+              <div class="help">Optional text file inside any folder with comma/newline tags</div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:6px;">
+            <label class="checkbox-row"><input id="wiz-auto-tag" type="checkbox" checked /> Auto-tag items from parent category folders (recommended)</label>
+            <label class="checkbox-row"><input id="wiz-monitored" type="checkbox" checked /> Mark imported movies &amp; shows as Monitored in Radarr/Sonarr</label>
+          </div>
+        </div>
+
+        <!-- STEP 4: REVIEW & FINISH -->
+        <div class="wiz-pane" id="wiz-step-4">
+          <div class="wiz-tip">
+            <strong>Safe First Scan:</strong> Finishing setup runs a <strong>Dry Run</strong> first—nothing is written to Radarr or Sonarr until you review matches and click <strong>Import Selected</strong>.
+          </div>
+          <div id="wiz-summary"></div>
+          <div id="wiz-finish-feedback" style="margin-top:10px;"></div>
+        </div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button id="wiz-btn-back" onclick="wizStep(-1)" style="visibility:hidden;">Back</button>
+        <div style="display:flex;gap:8px;">
+          <button id="wiz-btn-another" onclick="wizSave(true)" style="display:none;">Save &amp; Add Another App</button>
+          <button id="wiz-btn-next" class="primary" onclick="wizStep(1)">Next</button>
+          <button id="wiz-btn-finish" class="primary" onclick="wizSave(false)" style="display:none;">Finish &amp; Run Dry Run</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let latestStatus = null;
+    let activeArrFilter = 'all';
+    let activeLibraryFilter = 'all';
+    let selectedMap = {}; // { instanceName: Set(arr_path) }
+    let browseTargetInput = null;
+    let browseCurrentPath = '/';
+    let browseParentPath = null;
+    let pollTimer = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return 'Never';
+      try { return new Date(iso).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'}); }
+      catch { return iso; }
+    }
+
+    function switchTab(id, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('tab-' + id).classList.add('active');
+      // Keep KPI strip visible only on Discover & Import to save vertical space on secondary tabs
+      document.getElementById('kpi-strip').style.display = (id === 'discovered') ? 'grid' : 'none';
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    function setArrFilter(val) {
+      activeArrFilter = val;
+      ['all', 'radarr', 'sonarr'].forEach(k => {
+        document.getElementById('filter-' + k).classList.toggle('active', k === val);
+      });
+      renderDiscovered();
+    }
+
+    function setLibraryFilter(val) {
+      activeLibraryFilter = val;
+      renderLibraryBar();
+      renderDiscovered();
+    }
+
+    function renderLibraryBar() {
+      const libs = (latestStatus && latestStatus.libraries) || [];
+      const bar = document.getElementById('library-filter-bar');
+      if (libs.length <= 1) { bar.innerHTML = ''; return; }
+      bar.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">Libraries:</span>' +
+        `<button class="filter-btn ${activeLibraryFilter === 'all' ? 'active' : ''}" onclick="setLibraryFilter('all')">All Libraries</button>` +
+        libs.map(l => `<button class="filter-btn ${activeLibraryFilter === l ? 'active' : ''}" onclick="setLibraryFilter('${esc(l)}')">${esc(l)}</button>`).join('');
+    }
+
+    function syncSelectedDefaults(results) {
+      // Auto-select all would_import items on first sight so user can uncheck exceptions
+      for (const r of results) {
+        if (!selectedMap[r.instance]) {
+          selectedMap[r.instance] = new Set();
+          for (const it of (r.items || [])) {
+            if (it.status === 'would_import') selectedMap[r.instance].add(it.arr_path);
+          }
+        } else {
+          // Prune paths that are no longer would_import
+          const valid = new Set((r.items || []).filter(i => i.status === 'would_import').map(i => i.arr_path));
+          for (const p of [...selectedMap[r.instance]]) {
+            if (!valid.has(p)) selectedMap[r.instance].delete(p);
+          }
+        }
+      }
+      updateImportButton();
+    }
+
+    function totalSelectedCount() {
+      return Object.values(selectedMap).reduce((sum, s) => sum + s.size, 0);
+    }
+
+    function updateImportButton() {
+      const count = totalSelectedCount();
+      const btn = document.getElementById('btn-import-sel');
+      btn.textContent = `Import Selected (${count})`;
+      btn.disabled = count === 0 || (latestStatus && latestStatus.scanning);
+    }
+
+    function toggleItem(instanceName, arrPath, checked) {
+      if (!selectedMap[instanceName]) selectedMap[instanceName] = new Set();
+      if (checked) selectedMap[instanceName].add(arrPath);
+      else selectedMap[instanceName].delete(arrPath);
+      updateImportButton();
+    }
+
+    function selectAllForInstance(instanceName, selectAll) {
+      const r = (latestStatus?.last_results || []).find(x => x.instance === instanceName);
+      if (!r) return;
+      selectedMap[instanceName] = new Set();
+      if (selectAll) {
+        for (const it of (r.items || [])) {
+          if (it.status === 'would_import') selectedMap[instanceName].add(it.arr_path);
+        }
+      }
+      renderDiscovered();
+      updateImportButton();
+    }
+
+    function statusPill(status) {
+      if (status === 'imported') return '<span class="pill green">Imported</span>';
+      if (status === 'would_import') return '<span class="pill amber">Ready (Dry Run)</span>';
+      if (status === 'already_in_arr') return '<span class="pill muted">Already in Arr</span>';
+      return '<span class="pill red">Needs Match</span>';
+    }
+
+    function renderTags(tags) {
+      if (!tags || !tags.length) return '<span style="color:var(--muted);font-size:11px;">—</span>';
+      return tags.map(t => `<span class="tag-chip">${esc(t)}</span>`).join('');
+    }
+
+    function renderOnboarding(configs) {
+      const el = document.getElementById('onboarding-wizard');
+      if (configs.length > 0) { el.innerHTML = ''; return; }
+      el.innerHTML = `
+        <div class="wizard">
+          <div style="font-size:16px;font-weight:700;">Welcome to Recursivarr — 3-Step Unraid Setup</div>
+          <div style="font-size:13px;color:var(--muted);margin-top:4px;">Connect Radarr or Sonarr below to scan deeply nested libraries without creating extra root folders.</div>
+          <div class="wizard-steps">
+            <div class="wizard-step"><strong>1. Connect Radarr / Sonarr</strong><span>Enter your Unraid IP + API key and click Test Connection to auto-load profiles.</span></div>
+            <div class="wizard-step"><strong>2. Pick Mounted Folders &amp; Tags</strong><span>Browse mounted paths and enable folder auto-tags or <code>.recursivarr-tags</code> files.</span></div>
+            <div class="wizard-step"><strong>3. Review Dry Run &amp; Import</strong><span>Check matched movies/shows, uncheck any exceptions, and import safely.</span></div>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="primary" onclick="openSetupWizard()">Launch First-Time Setup Wizard &rarr;</button>
+            <button onclick="switchTab('connections', document.querySelector('[data-tab=connections]'))">Configure Manually</button>
+          </div>
+        </div>
+      `;
+      if (!window._wizAutoOpened) {
+        window._wizAutoOpened = true;
+        openSetupWizard();
+      }
+    }
+
+    function renderDiscovered() {
+      const results = (latestStatus && latestStatus.last_results) || [];
+      const query = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+      const statusFilter = document.getElementById('status-filter')?.value || 'all';
+      const el = document.getElementById('discovered-container');
+
+      if (!results.length) {
+        document.getElementById('search-count').textContent = '';
+        el.innerHTML = '<div class="empty">No scan results yet. Add a connection or click Dry Run Scan.</div>';
+        return;
+      }
+
+      let totalMatched = 0, totalItems = 0, html = '';
+      for (const r of results) {
+        if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
+        const items = r.items || [];
+        totalItems += items.length;
+        const filtered = items.filter(it => {
+          if (statusFilter !== 'all' && it.status !== statusFilter) return false;
+          if (activeLibraryFilter !== 'all' && (it.library || r.instance) !== activeLibraryFilter) return false;
+          if (!query) return true;
+          const hay = [
+            r.instance, r.arr_type, it.library, it.title, it.folder_name, it.arr_path,
+            it.root_folder, it.external_id, it.year, it.quality, it.size_human, ...(it.tags || [])
+          ].join(' ').toLowerCase();
+          return hay.includes(query);
+        });
+        totalMatched += filtered.length;
+
+        const readyCount = items.filter(i => i.status === 'would_import').length;
+        const selSet = selectedMap[r.instance] || new Set();
+        const badge = r.arr_type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
+        const modeLabel = r.mode === 'direct_import' ? 'Direct Import (0 extra roots)' : 'Register Subfolder Roots';
+
+        html += `<div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">${badge} ${esc(r.instance)} <span style="color:var(--muted);font-weight:400;font-size:12px;">${modeLabel}</span></div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);">
+              ${readyCount > 0 ? `
+                <button class="sm" onclick="selectAllForInstance('${esc(r.instance)}', true)">Select All (${readyCount})</button>
+                <button class="sm" onclick="selectAllForInstance('${esc(r.instance)}', false)">None</button>
+              ` : ''}
+              <span>${filtered.length} of ${items.length} items &bull; ${(r.arr_roots || []).length} root(s)</span>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="root-chips">
+              <span style="font-size:12px;color:var(--muted);">Scan Paths:</span>
+              ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
+            </div>
+            ${(r.errors || []).length ? `<div class="notice err">${r.errors.map(esc).join('<br/>')}</div>` : ''}
+            ${filtered.length ? `<table>
+              <thead><tr>
+                <th style="width:30px;"></th>
+                <th>Matched Title</th>
+                <th>Discovered Deep Path</th>
+                <th>Quality &amp; Size</th>
+                <th>Tags</th>
+                <th>Status</th>
+              </tr></thead>
+              <tbody>
+                ${filtered.map((it, idx) => {
+                  const canSelect = it.status === 'would_import';
+                  const isChecked = canSelect && selSet.has(it.arr_path);
+                  const fixId = `fix-${r.instance}-${idx}`;
+                  return `<tr>
+                    <td>${canSelect ? `<input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleItem('${esc(r.instance)}', '${esc(it.arr_path)}', this.checked)" />` : ''}</td>
+                    <td>
+                      <strong>${esc(it.title || it.folder_name)}</strong>
+                      ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
+                      ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
+                      ${it.status === 'skipped' && !it.reason ? `
+                        <div class="fix-inline">
+                          <input id="${fixId}" type="text" placeholder="${r.arr_type === 'radarr' ? 'TMDB ID e.g. 27205' : 'TVDB ID e.g. 81189'}" />
+                          <button class="sm primary" onclick="submitFixMatch('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', '${fixId}', ${esc(JSON.stringify(it.tags || []))})">Fix &amp; Import</button>
+                        </div>
+                      ` : ''}
+                    </td>
+                    <td class="mono">${esc(it.arr_path)}</td>
+                    <td style="white-space:nowrap;">
+                      ${it.quality && it.quality !== 'Unknown' ? `<span class="pill accent">${esc(it.quality)}</span>` : '<span style="color:var(--muted);font-size:11px;">Unknown</span>'}
+                      <div style="font-size:11px;color:var(--muted);margin-top:2px;">${esc(it.size_human || '0 B')}${it.file_count > 1 ? ` &bull; ${it.file_count} files` : ''}</div>
+                    </td>
+                    <td>${renderTags(it.tags)}</td>
+                    <td style="white-space:nowrap;">
+                      ${statusPill(it.status)}
+                      <div style="margin-top:5px;">
+                        ${(it.status === 'imported' || it.status === 'already_in_arr')
+                          ? `<button class="sm danger" onclick="removeItemFromArr('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.title || it.folder_name)}', true)">Remove from Arr</button>`
+                          : `<button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>` : '<div class="empty">No items match your current filter.</div>'}
+          </div>
+        </div>`;
+      }
+      document.getElementById('search-count').textContent = `Showing ${totalMatched} of ${totalItems}`;
+      el.innerHTML = html || '<div class="empty">No instances match the selected Arr filter.</div>';
+    }
+
+    function renderArrPreview(arrType, containerId) {
+      const results = ((latestStatus && latestStatus.last_results) || []).filter(r => r.arr_type === arrType);
+      const el = document.getElementById(containerId);
+      if (!results.length) {
+        el.innerHTML = `<div class="empty">No ${arrType} instance configured yet. Add one under <strong>Connections &amp; Tags</strong>.</div>`;
+        return;
+      }
+      const label = arrType === 'radarr' ? 'Radarr' : 'Sonarr';
+      const itemLabel = arrType === 'radarr' ? 'Movies' : 'Series';
+      el.innerHTML = results.map(r => `
+        <div class="arr-mock">
+          <div class="arr-topbar ${arrType}">
+            <span>${label} &mdash; ${esc(r.instance)}</span>
+            <span style="font-size:12px;font-weight:500;">${(r.arr_roots || []).length} Root Folder(s) &bull; ${(r.items || []).length} ${itemLabel}</span>
+          </div>
+          <div class="arr-section">
+            <h4>Settings &rarr; Media Management &rarr; Root Folders</h4>
+            <div class="root-chips">
+              ${(r.arr_roots || []).map(rf => `<span class="chip">${esc(rf)}</span>`).join('') || '<span class="empty">None yet</span>'}
+            </div>
+          </div>
+          <div class="arr-section">
+            <h4>${itemLabel} Library (Tracked in Place)</h4>
+            <table>
+              <thead><tr><th>Title</th><th>Path on Disk</th><th>Tags</th><th>Root Folder</th><th>State</th></tr></thead>
+              <tbody>
+                ${(r.items || []).map(it => `<tr>
+                  <td><strong>${esc(it.title || it.folder_name)}</strong> ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}</td>
+                  <td class="mono">${esc(it.arr_path)}</td>
+                  <td>${renderTags(it.tags)}</td>
+                  <td class="mono">${esc(it.root_folder)}</td>
+                  <td>${statusPill(it.status)}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderConnections(configs) {
+      document.getElementById('conn-count').textContent = `${configs.length} configured`;
+      const el = document.getElementById('connections-list');
+      const manSel = document.getElementById('man-instance');
+      const libSel = document.getElementById('lib-instance');
+      const libsEl = document.getElementById('libraries-list');
+      if (!configs.length) {
+        el.innerHTML = '<div class="empty">No Radarr or Sonarr connections configured yet. Use the form above to add one.</div>';
+        manSel.innerHTML = '<option value="">No instances configured</option>';
+        libSel.innerHTML = '<option value="">Add a connection first</option>';
+        libsEl.innerHTML = '<div class="empty">No libraries configured yet.</div>';
+        return;
+      }
+      const opts = configs.map(c => `<option value="${esc(c.name)}">${esc(c.name)} (${esc(c.type)})</option>`).join('');
+      manSel.innerHTML = opts;
+      libSel.innerHTML = opts;
+
+      const libRows = [];
+      for (const c of configs) {
+        for (const p of (c.paths || [])) {
+          libRows.push({inst: c, p});
+        }
+      }
+      libsEl.innerHTML = `<table>
+        <thead><tr><th>Library</th><th>App</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
+        <tbody>
+          ${libRows.map(({inst, p}) => `<tr>
+            <td><strong>${esc(p.library || inst.name)}</strong></td>
+            <td>${inst.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'} ${esc(inst.name)}</td>
+            <td class="mono">${esc(p.scan_path)}</td>
+            <td class="mono">${esc(p.root_folder || p.arr_path)}</td>
+            <td style="font-size:12px;">
+              ${p.quality_profile ? `<span class="chip">${esc(p.quality_profile)}</span> ` : ''}
+              ${(p.tags || []).length ? renderTags(p.tags) : ''}
+            </td>
+            <td>${(inst.paths || []).length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+      el.innerHTML = `<table>
+        <thead><tr><th>Instance</th><th>URL</th><th>Scan Paths</th><th>Tagging</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${configs.map(c => `<tr>
+            <td>${c.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'} <strong>${esc(c.name)}</strong></td>
+            <td class="mono">${esc(c.url)}</td>
+            <td class="mono">${(c.paths || []).map(p => p.scan_path === p.arr_path ? p.scan_path : `${p.scan_path} -> ${p.arr_path}`).map(esc).join('<br/>')}</td>
+            <td style="font-size:12px;">
+              ${c.auto_tag_from_folders ? '<span class="pill accent">Folder Tags</span> ' : ''}
+              ${c.tag_file_name ? `<span class="chip">${esc(c.tag_file_name)}</span>` : ''}
+              ${(c.tags || []).length ? '<div style="margin-top:4px;">' + renderTags(c.tags) + '</div>' : ''}
+            </td>
+            <td style="white-space:nowrap;">
+              <button class="sm" onclick='editInstance(${JSON.stringify(c)})'>Edit</button>
+              <button class="sm danger" onclick="deleteInstance('${esc(c.name)}')">Remove</button>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    function onTypeChange() {
+      const t = document.getElementById('cfg-type').value;
+      const nameEl = document.getElementById('cfg-name');
+      const scanEl = document.getElementById('cfg-scan-paths');
+      if (nameEl.value === 'radarr' || nameEl.value === 'sonarr') nameEl.value = t;
+      if (scanEl.value === '/movies' || scanEl.value === '/tv') scanEl.value = t === 'radarr' ? '/movies' : '/tv';
+    }
+
+    function syncProfileInput() {
+      const v = document.getElementById('cfg-profile-select').value;
+      if (v) document.getElementById('cfg-profile').value = v;
+    }
+
+    function editInstance(c) {
+      document.getElementById('cfg-type').value = c.type;
+      document.getElementById('cfg-name').value = c.name;
+      document.getElementById('cfg-url').value = c.url;
+      document.getElementById('cfg-apikey').value = '';
+      document.getElementById('cfg-scan-paths').value = (c.paths || []).map(p => p.scan_path).join(', ');
+      document.getElementById('cfg-arr-paths').value = (c.paths || []).map(p => p.arr_path).join(', ');
+      document.getElementById('cfg-profile').value = c.quality_profile || '';
+      document.getElementById('cfg-mode').value = c.mode || 'direct_import';
+      document.getElementById('cfg-auto-tag').checked = !!c.auto_tag_from_folders;
+      document.getElementById('cfg-tag-file').value = c.tag_file_name ?? '.recursivarr-tags';
+      document.getElementById('cfg-tags').value = (c.tags || []).join(', ');
+      document.getElementById('conn-feedback').innerHTML = `<div class="notice">Editing <strong>${esc(c.name)}</strong>. Leave API Key blank to keep existing (${esc(c.api_key_masked)}).</div>`;
+      window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+
+    function resetConnForm() {
+      document.getElementById('cfg-type').value = 'radarr';
+      document.getElementById('cfg-name').value = 'radarr';
+      document.getElementById('cfg-url').value = '';
+      document.getElementById('cfg-apikey').value = '';
+      document.getElementById('cfg-scan-paths').value = '/movies';
+      document.getElementById('cfg-arr-paths').value = '';
+      document.getElementById('cfg-profile').value = '';
+      document.getElementById('cfg-profile-select').innerHTML = '<option value="">(Test Connection to load profiles, or type below)</option>';
+      document.getElementById('cfg-mode').value = 'direct_import';
+      document.getElementById('cfg-auto-tag').checked = true;
+      document.getElementById('cfg-tag-file').value = '.recursivarr-tags';
+      document.getElementById('cfg-tags').value = '';
+      document.getElementById('conn-feedback').innerHTML = '';
+    }
+
+    async function testConnection() {
+      const fb = document.getElementById('conn-feedback');
+      fb.innerHTML = '<div class="notice">Testing connection...</div>';
+      const resp = await fetch('/api/test-connection', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          name: document.getElementById('cfg-name').value.trim(),
+          type: document.getElementById('cfg-type').value,
+          url: document.getElementById('cfg-url').value.trim(),
+          api_key: document.getElementById('cfg-apikey').value.trim(),
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        const profiles = data.quality_profiles || [];
+        const sel = document.getElementById('cfg-profile-select');
+        sel.innerHTML = '<option value="">Select Quality Profile...</option>' +
+          profiles.map(p => `<option value="${esc(p.name)}">${esc(p.name)} (ID ${p.id})</option>`).join('');
+        if (profiles.length && !document.getElementById('cfg-profile').value) {
+          sel.value = profiles[0].name;
+          document.getElementById('cfg-profile').value = profiles[0].name;
+        }
+        const roots = (data.root_folders || []).join(', ') || 'none yet';
+        const tags = (data.tags || []).join(', ') || 'none yet';
+        fb.innerHTML = `<div class="notice ok">Connected to <strong>${esc(data.appName)} v${esc(data.version)}</strong>!<br/>Loaded ${profiles.length} quality profile(s) &bull; Root folders: <code>${esc(roots)}</code> &bull; Existing tags: <code>${esc(tags)}</code></div>`;
+      } else {
+        fb.innerHTML = `<div class="notice err">Connection failed: ${esc(data.error)}</div>`;
+      }
+    }
+
+    async function saveInstance() {
+      const fb = document.getElementById('conn-feedback');
+      const payload = {
+        name: document.getElementById('cfg-name').value.trim(),
+        type: document.getElementById('cfg-type').value,
+        url: document.getElementById('cfg-url').value.trim(),
+        api_key: document.getElementById('cfg-apikey').value.trim(),
+        scan_path: document.getElementById('cfg-scan-paths').value.trim(),
+        arr_path: document.getElementById('cfg-arr-paths').value.trim(),
+        quality_profile: document.getElementById('cfg-profile').value.trim() || null,
+        mode: document.getElementById('cfg-mode').value,
+        auto_tag_from_folders: document.getElementById('cfg-auto-tag').checked,
+        tag_file_name: document.getElementById('cfg-tag-file').value.trim(),
+        tags: document.getElementById('cfg-tags').value.trim(),
+        scan_now: true,
+      };
+      const resp = await fetch('/api/instances', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        const persistNote = data.persisted
+          ? 'Saved to <code>/config/config.yml</code>.'
+          : 'Active in memory (mount <code>/config</code> read-write in Unraid to persist across restarts).';
+        fb.innerHTML = `<div class="notice ok">Saved <strong>${esc(data.instance.name)}</strong> and triggered a dry-run scan. ${persistNote}</div>`;
+        startPolling();
+      } else {
+        fb.innerHTML = `<div class="notice err">Could not save: ${esc(data.error)}</div>`;
+      }
+    }
+
+    async function deleteInstance(name) {
+      if (!confirm(`Remove connection "${name}"?`)) return;
+      await fetch('/api/instances?name=' + encodeURIComponent(name), {method: 'DELETE'});
+      delete selectedMap[name];
+      await refreshStatus();
+    }
+
+    async function addLibrary() {
+      const fb = document.getElementById('lib-feedback');
+      const resp = await fetch('/api/libraries', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          library: document.getElementById('lib-name').value.trim(),
+          instance: document.getElementById('lib-instance').value,
+          scan_path: document.getElementById('lib-scan-path').value.trim(),
+          root_folder: document.getElementById('lib-root-folder').value.trim(),
+          quality_profile: document.getElementById('lib-profile').value.trim() || null,
+          tags: document.getElementById('lib-tags').value.trim(),
+          scan_now: true,
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        fb.innerHTML = `<div class="notice ok">Added library path and triggered dry run.</div>`;
+        document.getElementById('lib-name').value = '';
+        document.getElementById('lib-scan-path').value = '';
+        document.getElementById('lib-root-folder').value = '';
+        document.getElementById('lib-profile').value = '';
+        document.getElementById('lib-tags').value = '';
+        startPolling();
+      } else {
+        fb.innerHTML = `<div class="notice err">Error: ${esc(data.error)}</div>`;
+      }
+    }
+
+    async function removeLibrary(instName, scanPath) {
+      if (!confirm(`Remove library path "${scanPath}" from ${instName}?`)) return;
+      const resp = await fetch(`/api/libraries?instance=${encodeURIComponent(instName)}&scan_path=${encodeURIComponent(scanPath)}`, {method: 'DELETE'});
+      const data = await resp.json();
+      if (!data.ok) alert(data.error || 'Could not remove library');
+      else startPolling();
+    }
+
+    async function removeItemFromArr(instName, arrPath, title, ignoreAfter) {
+      if (!confirm(`Remove "${title}" from ${instName} and add it to Recursivarr's Ignore List so it isn't re-imported?\\n\\nYour media files on disk will NOT be deleted (deleteFiles=false).`)) return;
+      const resp = await fetch('/api/remove-item', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({instance: instName, arr_path: arrPath, ignore: ignoreAfter})
+      });
+      const data = await resp.json();
+      if (!data.ok) alert(data.error || 'Could not remove item');
+      else await refreshStatus();
+    }
+
+    async function ignoreSingleItem(instName, arrPath) {
+      const resp = await fetch('/api/remove-item', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({instance: instName, arr_path: arrPath, ignore: true})
+      });
+      const data = await resp.json();
+      if (!data.ok) alert(data.error || 'Could not ignore path');
+      else await refreshStatus();
+    }
+
+    function renderSettings(status) {
+      const iv = document.getElementById('set-interval');
+      if (iv && document.activeElement !== iv) iv.value = status.scan_interval_minutes ?? 60;
+      const ll = document.getElementById('set-loglevel');
+      if (ll && document.activeElement !== ll) ll.value = status.log_level || 'INFO';
+      const dr = document.getElementById('set-dryrun');
+      if (dr) dr.checked = !!status.dry_run;
+      const ignored = status.ignored_paths || [];
+      document.getElementById('ignored-count').textContent = `${ignored.length} ignored`;
+      const el = document.getElementById('ignored-list');
+      if (!ignored.length) {
+        el.innerHTML = '<div class="empty">No ignored paths yet.</div>';
+        return;
+      }
+      el.innerHTML = `<table>
+        <thead><tr><th>Ignored Path</th><th style="width:110px;"></th></tr></thead>
+        <tbody>
+          ${ignored.map(p => `<tr><td class="mono">${esc(p)}</td><td><button class="sm" onclick="restoreIgnoredPath('${esc(p)}')">Restore</button></td></tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    async function saveSettings() {
+      const fb = document.getElementById('settings-feedback');
+      const resp = await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          scan_interval_minutes: parseInt(document.getElementById('set-interval').value || '60', 10),
+          log_level: document.getElementById('set-loglevel').value,
+          dry_run: document.getElementById('set-dryrun').checked,
+        })
+      });
+      const data = await resp.json();
+      fb.innerHTML = data.ok
+        ? `<div class="notice ok">Settings saved${data.persisted ? ' to <code>/config/config.yml</code>' : ''}.</div>`
+        : `<div class="notice err">Error: ${esc(data.error)}</div>`;
+      await refreshStatus();
+    }
+
+    async function addIgnoredPath() {
+      const inp = document.getElementById('add-ignore-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      const cur = (latestStatus && latestStatus.ignored_paths) || [];
+      const next = cur.includes(val) ? cur : [...cur, val];
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ignored_paths: next})
+      });
+      inp.value = '';
+      await refreshStatus();
+    }
+
+    async function restoreIgnoredPath(path) {
+      const cur = (latestStatus && latestStatus.ignored_paths) || [];
+      const next = cur.filter(p => p !== path);
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ignored_paths: next})
+      });
+      await refreshStatus();
+    }
+
+    async function runManualScan(dryRun) {
+      const out = document.getElementById('man-result');
+      out.innerHTML = '<div class="notice">Scanning path...</div>';
+      const resp = await fetch('/api/manual-scan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: document.getElementById('man-instance').value,
+          scan_path: document.getElementById('man-scan-path').value.trim(),
+          arr_path: document.getElementById('man-arr-path').value.trim(),
+          dry_run: dryRun,
+        })
+      });
+      const r = await resp.json();
+      if (r.error) {
+        out.innerHTML = `<div class="notice err">${esc(r.error)}</div>`;
+        return;
+      }
+      const items = r.items || [];
+      out.innerHTML = `
+        <div class="notice ok">${dryRun ? 'Dry Run' : 'Live Import'} complete: found <strong>${items.length}</strong> folder(s).</div>
+        ${items.length ? `<table>
+          <thead><tr><th>Matched Title</th><th>Path</th><th>Tags</th><th>Status</th></tr></thead>
+          <tbody>${items.map(it => `<tr>
+            <td><strong>${esc(it.title || it.folder_name)}</strong></td>
+            <td class="mono">${esc(it.arr_path)}</td>
+            <td>${renderTags(it.tags)}</td>
+            <td>${statusPill(it.status)}</td>
+          </tr>`).join('')}</tbody>
+        </table>` : '<div class="empty">No media folders found at that path.</div>'}
+      `;
+    }
+
+    async function submitFixMatch(instanceName, arrPath, rootFolder, inputId, tags) {
+      const extId = document.getElementById(inputId).value.trim();
+      if (!extId) return alert('Enter a TMDB, TVDB, or IMDb ID first.');
+      const resp = await fetch('/api/fix-match', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: instanceName,
+          arr_path: arrPath,
+          root_folder: rootFolder,
+          external_id: extId,
+          tags: tags || [],
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        await refreshStatus();
+      } else {
+        alert('Fix failed: ' + (data.error || 'Unknown error'));
+      }
+    }
+
+    function openImportModal() {
+      const results = (latestStatus && latestStatus.last_results) || [];
+      let total = 0;
+      const lines = [];
+      const allTags = new Set();
+      for (const r of results) {
+        const sel = selectedMap[r.instance] || new Set();
+        if (!sel.size) continue;
+        total += sel.size;
+        for (const it of (r.items || [])) {
+          if (sel.has(it.arr_path)) (it.tags || []).forEach(t => allTags.add(t));
+        }
+        lines.push(`<li><strong>${esc(r.instance)}</strong> (${r.arr_type}): <strong>${sel.size}</strong> item(s)</li>`);
+      }
+      document.getElementById('import-modal-body').innerHTML = `
+        <p style="margin-top:0;">Ready to import <strong>${total} selected item(s)</strong> into your Arr instances:</p>
+        <ul style="margin:8px 0 12px 18px;padding:0;">${lines.join('')}</ul>
+        <div class="notice ok" style="margin-bottom:10px;">
+          <strong>Zero extra root folders</strong> will be created. Files stay at their exact nested paths on disk.
+        </div>
+        ${allTags.size ? `<div style="font-size:12px;color:var(--muted);">Tags to apply: ${renderTags([...allTags])}</div>` : ''}
+      `;
+      openModal('import-modal');
+    }
+
+    async function confirmLiveImport() {
+      closeModal('import-modal');
+      const selectedPaths = {};
+      for (const [inst, set] of Object.entries(selectedMap)) {
+        selectedPaths[inst] = [...set];
+      }
+      await fetch('/scan?dry_run=false', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({dry_run: false, selected_paths: selectedPaths})
+      });
+      startPolling();
+    }
+
+    async function triggerDryRun() {
+      selectedMap = {};
+      await fetch('/scan?dry_run=true', {method: 'POST'});
+      startPolling();
+    }
+
+    async function openFolderBrowser(targetInputId) {
+      browseTargetInput = targetInputId;
+      const cur = (document.getElementById(targetInputId).value || '/').split(',')[0].trim() || '/';
+      openModal('browse-modal');
+      await loadBrowsePath(cur);
+    }
+
+    async function loadBrowsePath(path) {
+      const listEl = document.getElementById('browse-list');
+      listEl.innerHTML = '<div class="empty">Loading folders...</div>';
+      let resp = await fetch('/api/browse?path=' + encodeURIComponent(path));
+      if (!resp.ok && path !== '/') {
+        resp = await fetch('/api/browse?path=/');
+      }
+      const data = await resp.json();
+      if (data.error) {
+        listEl.innerHTML = `<div class="notice err">${esc(data.error)}</div>`;
+        return;
+      }
+      browseCurrentPath = data.path;
+      browseParentPath = data.parent;
+      document.getElementById('browse-current').textContent = data.path;
+      document.getElementById('browse-up').disabled = !data.parent;
+      const dirs = data.directories || [];
+      if (!dirs.length) {
+        listEl.innerHTML = '<div class="empty">No subdirectories here. Click "Use Current Folder" to select this path.</div>';
+        return;
+      }
+      listEl.innerHTML = dirs.map(d => `
+        <div class="dir-item" onclick="loadBrowsePath('${esc(d.path)}')">
+          <div><strong>&#128193; ${esc(d.name)}</strong> <span class="mono" style="margin-left:6px;color:var(--muted);">${esc(d.path)}</span></div>
+          <div>${d.has_tag_file ? '<span class="pill accent">tag file</span>' : ''}</div>
+        </div>
+      `).join('');
+    }
+
+    function browseUp() { if (browseParentPath) loadBrowsePath(browseParentPath); }
+
+    function selectCurrentBrowsePath() {
+      if (browseTargetInput) {
+        const el = document.getElementById(browseTargetInput);
+        el.value = browseCurrentPath;
+      }
+      closeModal('browse-modal');
+    }
+
+    // ---- First-Time Setup Wizard ----
+    let wizCurrentStep = 1;
+    let wizApps = [];
+    let wizLibraries = [];
+    let wizDetectedProfiles = [];
+    let wizDetectedRoots = [];
+
+    function openSetupWizard() {
+      wizCurrentStep = 1;
+      wizApps = [];
+      wizLibraries = [];
+      wizDetectedProfiles = [];
+      wizDetectedRoots = [];
+      document.getElementById('wiz-conn-feedback').innerHTML = '';
+      document.getElementById('wiz-lib-feedback').innerHTML = '';
+      document.getElementById('wiz-finish-feedback').innerHTML = '';
+      document.getElementById('wiz-url').value = '';
+      document.getElementById('wiz-apikey').value = '';
+      onWizTypeChange();
+      renderWizStagedApps();
+      renderWizStep();
+      openModal('setup-wizard-modal');
+    }
+
+    function onWizTypeChange() {
+      const t = document.getElementById('wiz-type').value;
+      document.getElementById('wiz-name').value = t;
+      document.getElementById('wiz-url').placeholder = t === 'radarr' ? 'http://YOUR-SERVER-IP:7878' : 'http://YOUR-SERVER-IP:8989';
+      document.getElementById('wiz-base-path').value = t === 'radarr' ? '/movies' : '/tv';
+    }
+
+    function renderWizStagedApps() {
+      const el = document.getElementById('wiz-staged-apps');
+      if (!wizApps.length) { el.innerHTML = ''; return; }
+      el.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">Apps in this setup:</span>' +
+        wizApps.map((a, i) => `
+          <span class="chip" style="display:inline-flex;align-items:center;gap:6px;border-color:rgba(46,204,113,0.4);">
+            ${a.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'}
+            <strong>${esc(a.name)}</strong> (${esc(a.url)})
+            <a href="#" onclick="wizRemoveStagedApp(${i});return false;" style="color:#f58a7e;text-decoration:none;font-weight:700;">&times;</a>
+          </span>
+        `).join('');
+    }
+
+    function wizRemoveStagedApp(idx) {
+      wizApps.splice(idx, 1);
+      renderWizStagedApps();
+    }
+
+    function wizStageCurrentForm() {
+      const name = document.getElementById('wiz-name').value.trim();
+      const type = document.getElementById('wiz-type').value;
+      const url = document.getElementById('wiz-url').value.trim();
+      const api_key = document.getElementById('wiz-apikey').value.trim();
+      if (!url || !api_key) return false;
+      const entry = {
+        name: name || type,
+        type,
+        url,
+        api_key,
+        profiles: [...wizDetectedProfiles],
+        roots: [...wizDetectedRoots],
+      };
+      wizApps = wizApps.filter(a => a.name.toLowerCase() !== entry.name.toLowerCase());
+      wizApps.push(entry);
+      renderWizStagedApps();
+      return true;
+    }
+
+    function wizAddAnotherOnStep1() {
+      const fb = document.getElementById('wiz-conn-feedback');
+      if (!wizStageCurrentForm()) {
+        fb.innerHTML = '<div class="notice err">Enter the App URL and API Key for the current app before adding another.</div>';
+        return;
+      }
+      const justAdded = wizApps[wizApps.length - 1];
+      const nextType = justAdded.type === 'radarr' ? 'sonarr' : 'radarr';
+      document.getElementById('wiz-type').value = nextType;
+      document.getElementById('wiz-name').value = wizApps.some(a => a.name.toLowerCase() === nextType) ? `${nextType}-2` : nextType;
+      document.getElementById('wiz-url').value = '';
+      document.getElementById('wiz-url').placeholder = nextType === 'radarr' ? 'http://YOUR-SERVER-IP:7878' : 'http://YOUR-SERVER-IP:8989';
+      document.getElementById('wiz-apikey').value = '';
+      wizDetectedProfiles = [];
+      wizDetectedRoots = [];
+      fb.innerHTML = `<div class="notice ok">Added <strong>${esc(justAdded.name)}</strong>! Now enter your next app (e.g. ${nextType === 'sonarr' ? 'Sonarr' : 'Radarr'}), or click <strong>Next</strong>.</div>`;
+    }
+
+    function wizEnsureDefaultLibraries() {
+      if (wizLibraries.length) return;
+      wizLibraries = wizApps.map(a => {
+        const defPath = a.type === 'radarr' ? '/movies' : '/tv';
+        return {
+          app: a.name,
+          library: a.type === 'radarr' ? 'Movies' : 'TV Shows',
+          scan_path: defPath,
+          root_folder: defPath,
+          tags: ''
+        };
+      });
+      renderWizLibraries();
+    }
+
+    function renderWizStep() {
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById('wiz-step-' + i).classList.toggle('active', i === wizCurrentStep);
+        const ind = document.getElementById('wiz-ind-' + i);
+        ind.classList.toggle('active', i === wizCurrentStep);
+        ind.classList.toggle('done', i < wizCurrentStep);
+      }
+      document.getElementById('wiz-btn-back').style.visibility = wizCurrentStep > 1 ? 'visible' : 'hidden';
+      document.getElementById('wiz-btn-next').style.display = wizCurrentStep < 4 ? 'inline-block' : 'none';
+      document.getElementById('wiz-btn-another').style.display = 'none';
+      document.getElementById('wiz-btn-finish').style.display = wizCurrentStep === 4 ? 'inline-block' : 'none';
+      if (wizCurrentStep === 2) wizEnsureDefaultLibraries();
+      if (wizCurrentStep === 4) renderWizSummary();
+    }
+
+    function wizStep(delta) {
+      if (delta > 0 && wizCurrentStep === 1) {
+        wizStageCurrentForm();
+        if (!wizApps.length) {
+          document.getElementById('wiz-conn-feedback').innerHTML = '<div class="notice err">Please enter your Radarr or Sonarr URL and API Key first.</div>';
+          return;
+        }
+        const allProfiles = [];
+        wizApps.forEach(a => (a.profiles || []).forEach(p => { if (!allProfiles.includes(p)) allProfiles.push(p); }));
+        const sel = document.getElementById('wiz-profile-select');
+        sel.innerHTML = '<option value="">(Use Arr default)</option>' +
+          allProfiles.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      }
+      if (delta > 0 && wizCurrentStep === 2) {
+        collectWizLibraries();
+        if (!wizLibraries.length) {
+          document.getElementById('wiz-lib-feedback').innerHTML = '<div class="notice err">Add at least one library or scan path.</div>';
+          return;
+        }
+      }
+      wizCurrentStep = Math.max(1, Math.min(4, wizCurrentStep + delta));
+      renderWizStep();
+    }
+
+    async function wizTestConnection() {
+      const fb = document.getElementById('wiz-conn-feedback');
+      fb.innerHTML = '<div class="notice">Testing connection...</div>';
+      const resp = await fetch('/api/test-connection', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          type: document.getElementById('wiz-type').value,
+          name: document.getElementById('wiz-name').value.trim(),
+          url: document.getElementById('wiz-url').value.trim(),
+          api_key: document.getElementById('wiz-apikey').value.trim(),
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        const profiles = data.quality_profiles || [];
+        wizDetectedProfiles = profiles.map(p => p.name);
+        wizDetectedRoots = data.root_folders || [];
+        const sel = document.getElementById('wiz-profile-select');
+        sel.innerHTML = '<option value="">(Use Arr default)</option>' +
+          profiles.map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
+        fb.innerHTML = `<div class="notice ok">Connected to <strong>${esc(data.appName)}</strong> v${esc(data.version)}! Loaded ${profiles.length} quality profile(s). Click <strong>+ Add Another Arr</strong> to connect Sonarr/Radarr too, or click <strong>Next</strong>.</div>`;
+      } else {
+        fb.innerHTML = `<div class="notice err">Connection failed: ${esc(data.error)}</div>`;
+      }
+    }
+
+    function renderWizLibraries() {
+      const el = document.getElementById('wiz-libs-container');
+      const appNames = wizApps.map(a => a.name);
+      el.innerHTML = wizLibraries.map((lib, idx) => `
+        <div class="wiz-lib-row">
+          <select data-k="app" data-i="${idx}">
+            ${appNames.map(n => `<option value="${esc(n)}" ${lib.app === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          </select>
+          <input type="text" data-k="library" data-i="${idx}" value="${esc(lib.library)}" placeholder="e.g. Anime" />
+          <input type="text" list="mounted-paths-list" data-k="scan_path" data-i="${idx}" value="${esc(lib.scan_path)}" placeholder="/movies/animation/anime" />
+          <input type="text" list="mounted-roots-list" data-k="root_folder" data-i="${idx}" value="${esc(lib.root_folder)}" placeholder="/movies" />
+          <input type="text" data-k="tags" data-i="${idx}" value="${esc(lib.tags)}" placeholder="anime" />
+          <button type="button" class="sm danger" onclick="wizRemoveLibrary(${idx})">&times;</button>
+        </div>
+      `).join('');
+    }
+
+    function collectWizLibraries() {
+      const rows = document.querySelectorAll('#wiz-libs-container .wiz-lib-row');
+      const out = [];
+      rows.forEach(r => {
+        const app = r.querySelector('[data-k=app]').value;
+        const lib = r.querySelector('[data-k=library]').value.trim();
+        const sp = r.querySelector('[data-k=scan_path]').value.trim();
+        const rf = r.querySelector('[data-k=root_folder]').value.trim();
+        const tags = r.querySelector('[data-k=tags]').value.trim();
+        if (sp) out.push({app, library: lib || sp.split('/').pop(), scan_path: sp, root_folder: rf || sp, tags});
+      });
+      wizLibraries = out;
+    }
+
+    function wizAddLibraryRow(library, scan_path, root_folder, tags) {
+      collectWizLibraries();
+      const defApp = wizApps.length ? wizApps[0].name : 'radarr';
+      const defRoot = document.getElementById('wiz-base-path').value.trim() || '/movies';
+      wizLibraries.push({app: defApp, library, scan_path, root_folder: root_folder || defRoot, tags});
+      renderWizLibraries();
+    }
+
+    function wizRemoveLibrary(idx) {
+      collectWizLibraries();
+      wizLibraries.splice(idx, 1);
+      renderWizLibraries();
+    }
+
+    function wizUseSingleRoot() {
+      wizLibraries = wizApps.map(a => {
+        const p = a.type === 'radarr' ? '/movies' : '/tv';
+        return {app: a.name, library: a.type === 'radarr' ? 'Movies' : 'TV Shows', scan_path: p, root_folder: p, tags: ''};
+      });
+      document.getElementById('wiz-lib-feedback').innerHTML = '<div class="notice ok">Reset to single top-level root folder per app.</div>';
+      renderWizLibraries();
+    }
+
+    async function wizAutoDetectLibraries() {
+      collectWizLibraries();
+      const base = document.getElementById('wiz-base-path').value.trim() || '/movies';
+      const fb = document.getElementById('wiz-lib-feedback');
+      fb.innerHTML = '<div class="notice">Inspecting mounted folders...</div>';
+      const resp = await fetch('/api/suggest-libraries?path=' + encodeURIComponent(base));
+      const data = await resp.json();
+      if (data.error || !(data.suggestions || []).length) {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'No category subfolders found under ' + base + '. You can use Single Root or add libraries manually.')}</div>`;
+        return;
+      }
+      const isTv = base.toLowerCase().includes('/tv');
+      const targetApp = (wizApps.find(a => a.type === (isTv ? 'sonarr' : 'radarr')) || wizApps[0] || {name: 'radarr'}).name;
+      // Replace existing rows for targetApp, keep rows for other apps
+      wizLibraries = wizLibraries.filter(l => l.app !== targetApp);
+      data.suggestions.forEach(s => {
+        wizLibraries.push({
+          app: targetApp,
+          library: s.library,
+          scan_path: s.scan_path,
+          root_folder: s.root_folder,
+          tags: (s.tags || []).join(', ')
+        });
+      });
+      fb.innerHTML = `<div class="notice ok">Detected <strong>${data.suggestions.length}</strong> library folder(s) under <code>${esc(base)}</code> for <strong>${esc(targetApp)}</strong>.</div>`;
+      renderWizLibraries();
+    }
+
+    function renderWizSummary() {
+      collectWizLibraries();
+      const autoTag = document.getElementById('wiz-auto-tag').checked;
+      const profile = document.getElementById('wiz-profile').value.trim() || 'Arr Default';
+      document.getElementById('wiz-summary').innerHTML = `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--bg);font-size:13px;">
+          <div style="margin-bottom:8px;"><strong>Apps (${wizApps.length}):</strong> ${wizApps.map(a => `<strong>${esc(a.name)}</strong> (${esc(a.type)})`).join(', ')}</div>
+          <div style="margin-bottom:8px;"><strong>Quality Profile:</strong> ${esc(profile)} &bull; <strong>Auto-Tag Folders:</strong> ${autoTag ? 'Enabled' : 'Disabled'}</div>
+          <div><strong>Libraries (${wizLibraries.length}):</strong></div>
+          <ul style="margin:6px 0 0 18px;padding:0;">
+            ${wizLibraries.map(l => `<li><strong>[${esc(l.app)}] ${esc(l.library)}</strong>: <code>${esc(l.scan_path)}</code> &rarr; root <code>${esc(l.root_folder)}</code>${l.tags ? ' (tags: ' + esc(l.tags) + ')' : ''}</li>`).join('')}
+          </ul>
+        </div>
+      `;
+    }
+
+    async function wizSave(addAnother) {
+      collectWizLibraries();
+      const fb = document.getElementById('wiz-finish-feedback');
+      fb.innerHTML = '<div class="notice">Saving configuration...</div>';
+      for (let i = 0; i < wizApps.length; i++) {
+        const app = wizApps[i];
+        const appLibs = wizLibraries.filter(l => l.app === app.name);
+        const paths = appLibs.length ? appLibs.map(l => ({
+          library: l.library,
+          scan_path: l.scan_path,
+          arr_path: l.scan_path,
+          root_folder: l.root_folder,
+          tags: l.tags ? l.tags.split(',').map(x => x.trim()).filter(Boolean) : []
+        })) : [{
+          library: app.type === 'radarr' ? 'Movies' : 'TV Shows',
+          scan_path: app.type === 'radarr' ? '/movies' : '/tv',
+          arr_path: app.type === 'radarr' ? '/movies' : '/tv',
+          root_folder: app.type === 'radarr' ? '/movies' : '/tv',
+          tags: []
+        }];
+        const payload = {
+          name: app.name,
+          type: app.type,
+          url: app.url,
+          api_key: app.api_key,
+          paths,
+          quality_profile: document.getElementById('wiz-profile').value.trim() || null,
+          auto_tag_from_folders: document.getElementById('wiz-auto-tag').checked,
+          tag_file_name: document.getElementById('wiz-tag-file').value.trim(),
+          monitored: document.getElementById('wiz-monitored').checked,
+          mode: 'direct_import',
+          scan_now: i === wizApps.length - 1,
+        };
+        const resp = await fetch('/api/instances', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!data.ok) {
+          fb.innerHTML = `<div class="notice err">Error saving ${esc(app.name)}: ${esc(data.error)}</div>`;
+          return;
+        }
+      }
+      closeModal('setup-wizard-modal');
+      switchTab('discovered', document.querySelector('[data-tab=discovered]'));
+      startPolling();
+    }
+
+    async function runSimulator() {
+      const paths = document.getElementById('sim-paths').value.split('\\n');
+      const base_path = document.getElementById('sim-base').value.trim() || '/movies';
+      const arr_type = document.getElementById('sim-type').value;
+      const resp = await fetch('/api/simulate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({paths, base_path, arr_type})
+      });
+      const data = await resp.json();
+      const out = document.getElementById('sim-output');
+      const rows = (data.discovered || []).map(d => `<tr>
+        <td><strong>${esc(d.folder_name)}</strong></td>
+        <td class="mono">${esc(d.path)}</td>
+        <td class="mono">${esc(data.base_path)}</td>
+      </tr>`).join('');
+      out.innerHTML = `
+        <div class="notice ok">Found <strong>${(data.discovered || []).length}</strong> ${arr_type === 'radarr' ? 'movie' : 'TV show'} folder(s) under <code>${esc(data.base_path)}</code> with <strong>0 extra root folders</strong>.</div>
+        ${rows ? `<table><thead><tr><th>Folder Name to Match</th><th>Exact Path Sent to Arr</th><th>Root Folder</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+      `;
+    }
+
+    function startPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      refreshStatus();
+      pollTimer = setInterval(async () => {
+        await refreshStatus();
+        if (latestStatus && !latestStatus.scanning) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }, 450);
+    }
+
+    async function refreshStatus() {
+      const resp = await fetch('/status');
+      latestStatus = await resp.json();
+      const results = latestStatus.last_results || [];
+      const configs = latestStatus.instance_configs || [];
+
+      const totalPaths = configs.reduce((acc, c) => acc + (c.paths || []).length, 0);
+      const totalMedia = results.reduce((acc, r) => acc + (r.discovered_media || 0), 0);
+      const totalImported = results.reduce((acc, r) => acc + (r.imported_media || []).length, 0);
+      const totalRoots = results.reduce((acc, r) => acc + (r.arr_roots || []).length, 0);
+
+      document.getElementById('stat-apps').textContent = configs.length;
+      document.getElementById('stat-apps-hint').textContent = configs.map(c => c.name).join(', ') || 'None yet';
+      document.getElementById('stat-paths').textContent = totalPaths;
+      document.getElementById('stat-media').textContent = totalMedia;
+      document.getElementById('stat-media-hint').textContent = `${totalImported} ready / imported this run`;
+      document.getElementById('stat-roots').textContent = totalRoots;
+
+      document.getElementById('scan-timestamps').innerHTML =
+        `Last scan: <strong>${fmtTime(latestStatus.last_run_at)}</strong> &bull; Next scheduled: <strong>${fmtTime(latestStatus.next_run_at)}</strong>`;
+      document.getElementById('scan-live-indicator').innerHTML = latestStatus.scanning
+        ? '<span class="pill accent">Scanning folders...</span>' : '';
+
+      const modePill = document.getElementById('mode-pill');
+      const isDry = results.length ? results.every(r => r.dry_run) : latestStatus.dry_run;
+      modePill.textContent = latestStatus.scanning ? 'Scanning...' : (isDry ? 'Dry Run Preview' : 'Live Mode');
+      modePill.className = 'pill ' + (latestStatus.scanning ? 'accent' : (isDry ? 'amber' : 'green'));
+
+      syncSelectedDefaults(results);
+      renderOnboarding(configs);
+      renderLibraryBar();
+      renderDiscovered();
+      renderArrPreview('radarr', 'radarr-preview-container');
+      renderArrPreview('sonarr', 'sonarr-preview-container');
+      renderConnections(configs);
+      renderSettings(latestStatus);
+    }
+
+    function onWizRootSelect() {
+      const val = document.getElementById('wiz-root-select').value;
+      if (val) {
+        document.getElementById('wiz-base-path').value = val;
+      }
+    }
+
+    async function loadMountedPaths() {
+      try {
+        const resp = await fetch('/api/mounted-paths');
+        const data = await resp.json();
+        const roots = data.roots || [];
+        const paths = data.paths || [];
+        const dlPaths = document.getElementById('mounted-paths-list');
+        const dlRoots = document.getElementById('mounted-roots-list');
+        if (dlPaths) dlPaths.innerHTML = paths.map(p => `<option value="${esc(p)}"></option>`).join('');
+        if (dlRoots) dlRoots.innerHTML = roots.map(r => `<option value="${esc(r)}"></option>`).join('');
+        const wizSel = document.getElementById('wiz-root-select');
+        if (wizSel) {
+          wizSel.innerHTML = '<option value="">Pick mounted root...</option>' +
+            roots.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+        }
+      } catch (e) {}
+    }
+
+    loadMountedPaths();
+    refreshStatus();
+  </script>
+</body>
+</html>
+"""

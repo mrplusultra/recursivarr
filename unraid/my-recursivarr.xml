@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>recursivarr</Name>
+  <Repository>ghcr.io/mrplusultra/recursivarr:latest</Repository>
+  <Registry>https://ghcr.io/mrplusultra/recursivarr</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support/>
+  <Project/>
+  <Overview>Recursivarr recursively scans deeply nested media libraries (movies and TV shows at any subfolder depth) and imports them directly into Radarr and Sonarr without creating extra root folders. Configure connections via the Web UI (port 8787) or environment variables.</Overview>
+  <Category>MediaApp:Video MediaApp:Other Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8787]/</WebUI>
+  <TemplateURL/>
+  <Icon/>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI" Target="8787" Default="8787" Mode="tcp" Description="Port for the Recursivarr Web UI and API" Type="Port" Display="always" Required="true" Mask="false">8787</Config>
+  <Config Name="Appdata Config" Target="/config" Default="/mnt/user/appdata/recursivarr" Mode="rw" Description="Stores config.yml when adding/editing Radarr &amp; Sonarr connections in the Web UI" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/recursivarr</Config>
+  <Config Name="Path: /movies" Target="/movies" Default="/mnt/user/data/media/movies/" Mode="ro" Description="Location of Movie library on disk (Read Only — matches Radarr's /movies mapping)" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/data/media/movies/</Config>
+  <Config Name="Path: /tv" Target="/tv" Default="/mnt/user/data/media/tv/" Mode="ro" Description="Location of TV library on disk (Read Only — matches Sonarr's /tv mapping)" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/data/media/tv/</Config>
+  <Config Name="Dry Run Mode" Target="DRY_RUN" Default="true" Mode="" Description="Set to true to preview discovered imports before writing to Radarr/Sonarr" Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="Scan Interval (Minutes)" Target="SCAN_INTERVAL_MINUTES" Default="60" Mode="" Description="How often to scan libraries automatically (in minutes)" Type="Variable" Display="always" Required="false" Mask="false">60</Config>
+  <Config Name="Radarr URL (Optional — or configure in Web UI)" Target="RADARR_URL" Default="http://YOUR-SERVER-IP:7878" Mode="" Description="Radarr URL (leave blank to configure manually in the Web UI)" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Radarr API Key (Optional)" Target="RADARR_API_KEY" Default="" Mode="" Description="Radarr API Key from Settings -> General -> Security" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Radarr Scan Path(s)" Target="RADARR_SCAN_PATHS" Default="/movies" Mode="" Description="Comma-separated container paths to recursively scan for movies (e.g. /movies,/movies-4k)" Type="Variable" Display="always" Required="false" Mask="false">/movies</Config>
+  <Config Name="Radarr Auto-Tag From Folders" Target="RADARR_AUTO_TAG_FROM_FOLDERS" Default="true" Mode="" Description="Auto-tag Radarr imports using parent category folders (e.g. animation, anime, sci-fi)" Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="Radarr Tag File Name" Target="RADARR_TAG_FILE" Default=".recursivarr-tags" Mode="" Description="Optional tag file placed inside any category folder to apply custom tags to all media beneath it" Type="Variable" Display="advanced" Required="false" Mask="false">.recursivarr-tags</Config>
+  <Config Name="Sonarr URL (Optional — or configure in Web UI)" Target="SONARR_URL" Default="http://YOUR-SERVER-IP:8989" Mode="" Description="Sonarr URL (leave blank to configure manually in the Web UI)" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Sonarr API Key (Optional)" Target="SONARR_API_KEY" Default="" Mode="" Description="Sonarr API Key from Settings -> General -> Security" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Sonarr Scan Path(s)" Target="SONARR_SCAN_PATHS" Default="/tv" Mode="" Description="Comma-separated container paths to recursively scan for TV shows (e.g. /tv,/anime)" Type="Variable" Display="always" Required="false" Mask="false">/tv</Config>
+  <Config Name="Sonarr Auto-Tag From Folders" Target="SONARR_AUTO_TAG_FROM_FOLDERS" Default="true" Mode="" Description="Auto-tag Sonarr imports using parent category folders (e.g. animation, anime, thriller)" Type="Variable" Display="always" Required="false" Mask="false">true</Config>
+  <Config Name="Sonarr Tag File Name" Target="SONARR_TAG_FILE" Default=".recursivarr-tags" Mode="" Description="Optional tag file placed inside any category folder to apply custom tags to all media beneath it" Type="Variable" Display="advanced" Required="false" Mask="false">.recursivarr-tags</Config>
+  <Config Name="Timezone" Target="TZ" Default="America/New_York" Mode="" Description="Container timezone" Type="Variable" Display="advanced" Required="false" Mask="false">America/New_York</Config>
+</Container>

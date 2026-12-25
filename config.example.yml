@@ -1,0 +1,31 @@
+global:
+  scan_interval_minutes: 60   # 0 = run once and exit
+  dry_run: true               # set to false after verifying first run
+  log_level: INFO
+  health_port: 8787
+  request_timeout: 30
+
+instances:
+  - name: radarr
+    type: radarr
+    url: http://radarr:7878
+    api_key: YOUR_RADARR_API_KEY
+    scan_path: /movies        # path inside this scanner container
+    arr_path: /movies         # path as seen inside the Radarr container
+    mode: direct_import       # direct_import (zero extra root folders) | register_roots
+    ensure_base_root: true    # ensures only the single top-level arr_path exists as a root folder
+    quality_profile: HD-1080p # name or numeric ID (defaults to first available profile)
+    monitored: true
+    search_on_add: false
+
+  - name: sonarr
+    type: sonarr
+    url: http://sonarr:8989
+    api_key: YOUR_SONARR_API_KEY
+    scan_path: /tv
+    arr_path: /tv
+    mode: direct_import       # direct_import (zero extra root folders) | register_roots
+    ensure_base_root: true
+    quality_profile: HD-1080p
+    monitored: true
+    search_on_add: false

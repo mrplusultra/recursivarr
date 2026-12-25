@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+import requests
+
+from app.config import ArrType
+
+logger = logging.getLogger(__name__)
+
+TAG_CLEAN_RE = re.compile(r"[^a-z0-9-]+")
+
+
+def normalize_tag_label(raw: str) -> str:
+    """Normalize a tag to Radarr/Sonarr v3 format (lowercase alphanumeric + hyphens)."""
+    cleaned = raw.strip().lower().replace("_", "-").replace(" ", "-")
+    cleaned = TAG_CLEAN_RE.sub("-", cleaned)
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-")
+    return cleaned
+
+
+def normalize_arr_path(path: str) -> str:
+    cleaned = path.replace("\\", "/").rstrip("/")
+    return cleaned or "/"
+
+
+class ArrClient:
+    """Thin client for Radarr v3 and Sonarr v3 APIs."""
+
+    def __init__(
+        self,
+        url: str,
+        api_key: str,
+        arr_type: ArrType,
+        timeout: int = 30,
+    ) -> None:
+        self.base_url = url.rstrip("/")
+        self.arr_type = arr_type
+        self.timeout = timeout
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "X-Api-Key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+        )
+
+    def _request(
+        self,
+        method: str,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{self.base_url}/api/v3/{endpoint.lstrip('/')}"
+        resp = self.session.request(
+            method=method,
+            url=url,
+            params=params,
+            json=json_body,
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        if resp.status_code == 204 or not resp.content:
+            return None
+        return resp.json()
+
+    def get_status(self) -> dict[str, Any]:
+        return self._request("GET", "system/status")
+
+    def get_root_folders(self) -> list[dict[str, Any]]:
+        return self._request("GET", "rootfolder")
+
+    def add_root_folder(self, path: str) -> dict[str, Any]:
+        return self._request("POST", "rootfolder", json_body={"path": path})
+
+    def delete_root_folder(self, folder_id: int) -> None:
+        self._request("DELETE", f"rootfolder/{folder_id}")
+
+    def get_quality_profiles(self) -> list[dict[str, Any]]:
+        return self._request("GET", "qualityprofile")
+
+    def get_tags(self) -> list[dict[str, Any]]:
+        return self._request("GET", "tag")
+
+    def create_tag(self, label: str) -> dict[str, Any]:
+        return self._request("POST", "tag", json_body={"label": label})
+
+    def ensure_tags(
+        self,
+        labels: list[str],
+        tag_cache: dict[str, int] | None = None,
+    ) -> list[int]:
+        if not labels:
+            return []
+        if tag_cache is None:
+            tag_cache = {
+                str(t.get("label", "")).lower(): int(t["id"])
+                for t in self.get_tags()
+                if t.get("label") and t.get("id") is not None
+            }
+        tag_ids: list[int] = []
+        for raw_label in labels:
+            label = normalize_tag_label(raw_label)
+            if not label:
+                continue
+            if label not in tag_cache:
+                created = self.create_tag(label)
+                tag_cache[label] = int(created["id"])
+            if tag_cache[label] not in tag_ids:
+                tag_ids.append(tag_cache[label])
+        return tag_ids
+
+    def get_existing_media(self) -> list[dict[str, Any]]:
+        endpoint = "movie" if self.arr_type == "radarr" else "series"
+        return self._request("GET", endpoint)
+
+    def lookup_media(self, term: str) -> list[dict[str, Any]]:
+        endpoint = "movie/lookup" if self.arr_type == "radarr" else "series/lookup"
+        return self._request("GET", endpoint, params={"term": term})
+
+    def add_movie(
+        self,
+        lookup_item: dict[str, Any],
+        path: str,
+        root_folder_path: str,
+        quality_profile_id: int,
+        monitored: bool = True,
+        search_on_add: bool = False,
+        tags: list[int] | None = None,
+    ) -> dict[str, Any]:
+        payload = dict(lookup_item)
+        payload.pop("id", None)
+        payload.update(
+            {
+                "title": lookup_item["title"],
+                "tmdbId": lookup_item["tmdbId"],
+                "qualityProfileId": quality_profile_id,
+                "path": path,
+                "rootFolderPath": root_folder_path,
+                "monitored": monitored,
+                "minimumAvailability": "released",
+                "tags": tags or [],
+                "addOptions": {
+                    "monitor": "movieOnly",
+                    "searchForMovie": search_on_add,
+                },
+            }
+        )
+        return self._request("POST", "movie", json_body=payload)
+
+    def add_series(
+        self,
+        lookup_item: dict[str, Any],
+        path: str,
+        root_folder_path: str,
+        quality_profile_id: int,
+        monitored: bool = True,
+        search_on_add: bool = False,
+        tags: list[int] | None = None,
+    ) -> dict[str, Any]:
+        payload = dict(lookup_item)
+        payload.pop("id", None)
+        payload.setdefault("languageProfileId", 1)
+        payload.update(
+            {
+                "title": lookup_item["title"],
+                "tvdbId": lookup_item["tvdbId"],
+                "qualityProfileId": quality_profile_id,
+                "path": path,
+                "rootFolderPath": root_folder_path,
+                "monitored": monitored,
+                "seasonFolder": True,
+                "tags": tags or [],
+                "addOptions": {
+                    "monitor": "all",
+                    "searchForMissingEpisodes": search_on_add,
+                    "searchForCutoffUnmetEpisodes": False,
+                },
+            }
+        )
+        return self._request("POST", "series", json_body=payload)
+
+    def delete_movie(self, movie_id: int) -> None:
+        """Unregister a movie from Radarr without deleting files on disk."""
+        self._request(
+            "DELETE",
+            f"movie/{movie_id}",
+            params={"deleteFiles": "false", "addImportExclusion": "false"},
+        )
+
+    def delete_series(self, series_id: int) -> None:
+        """Unregister a series from Sonarr without deleting files on disk."""
+        self._request(
+            "DELETE",
+            f"series/{series_id}",
+            params={"deleteFiles": "false", "addImportListExclusion": "false"},
+        )
+
