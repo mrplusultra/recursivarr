@@ -303,15 +303,14 @@ UI_HTML = """<!DOCTYPE html>
       </div>
     </div>
     <div class="actions">
-      <span id="mode-pill" class="pill muted" style="display:none;">Loading...</span>
       <label id="hdr-dry-wrap" class="dry-toggle dry" title="Toggle Dry Run preview mode vs Live auto-import">
         <input type="checkbox" id="hdr-dry-toggle" checked onchange="toggleDryRunMode(this.checked)" />
         <span class="track"></span>
         <span id="hdr-dry-label">Dry Run: ON</span>
       </label>
-      <button onclick="openSetupWizard()">Setup Wizard</button>
+      <button id="btn-setup-wizard" style="display:none;" onclick="openSetupWizard()">Setup Wizard</button>
       <button id="btn-scan" onclick="triggerScan()">Scan Now</button>
-      <button id="btn-import-sel" class="primary" onclick="openImportModal()" disabled>Import Selected (0)</button>
+      <button id="btn-import-sel" class="primary" style="display:none;" onclick="openImportModal()" disabled>Import Selected (0)</button>
     </div>
   </header>
 
@@ -541,7 +540,7 @@ UI_HTML = """<!DOCTYPE html>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button onclick="testConnection()">Test Connection &amp; Load Profiles</button>
-              <button class="primary" onclick="saveInstance()">Add Connection &amp; Dry Run</button>
+              <button class="primary" onclick="saveInstance()">Add Connection &amp; Scan</button>
               <button onclick="resetConnForm()">Clear Form</button>
             </div>
           </div>
@@ -583,6 +582,20 @@ UI_HTML = """<!DOCTYPE html>
 
     <!-- TAB 5: SETTINGS & IGNORED PATHS -->
     <section id="tab-settings" class="tab-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Arr Instances &amp; Setup</div>
+          <span style="font-size:12px;color:var(--muted);">Add Radarr/Sonarr connections or re-run guided setup</span>
+        </div>
+        <div class="panel-body" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div style="font-size:13px;color:var(--muted);">Manage existing Radarr &amp; Sonarr instances, add a second instance (e.g. 4K), or launch the guided Setup Wizard anytime.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="primary" onclick="openAddInstanceFromSettings()">+ Add Arr Instance</button>
+            <button onclick="openSetupWizard()">Run Setup Wizard</button>
+          </div>
+        </div>
+      </div>
+
       <div class="panel">
         <div class="panel-header">
           <div class="panel-title">Global Scanner Settings</div>
@@ -1139,7 +1152,16 @@ UI_HTML = """<!DOCTYPE html>
       const count = totalSelectedCount();
       const btn = document.getElementById('btn-import-sel');
       btn.textContent = `Import Selected (${count})`;
+      btn.style.display = count > 0 ? 'inline-flex' : 'none';
       btn.disabled = count === 0 || (latestStatus && latestStatus.scanning);
+    }
+
+    function openAddInstanceFromSettings() {
+      const tabBtn = document.querySelector('.tab[data-tab="connections"]');
+      switchTab('connections', tabBtn);
+      const wrap = document.getElementById('add-conn-wrap');
+      if (wrap) wrap.style.display = 'block';
+      wrap?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function toggleItem(instanceName, arrPath, checked) {
@@ -3102,15 +3124,17 @@ UI_HTML = """<!DOCTYPE html>
 
       document.getElementById('scan-timestamps').innerHTML =
         `Last scan: <strong>${fmtTime(latestStatus.last_run_at)}</strong> &bull; Next scheduled: <strong>${fmtTime(latestStatus.next_run_at)}</strong>`;
-      document.getElementById('scan-live-indicator').innerHTML = latestStatus.scanning
-        ? '<span class="pill accent">Scanning folders...</span>' : '';
+      document.getElementById('scan-live-indicator').innerHTML = '';
 
-      const modePill = document.getElementById('mode-pill');
       const isDry = !!latestStatus.dry_run;
-      if (modePill) {
-        modePill.textContent = latestStatus.scanning ? 'Scanning...' : (isDry ? 'Dry Run Preview' : 'Live Mode');
-        modePill.className = 'pill ' + (latestStatus.scanning ? 'accent' : (isDry ? 'amber' : 'green'));
-        modePill.style.display = latestStatus.scanning ? 'inline-flex' : 'none';
+      const scanBtn = document.getElementById('btn-scan');
+      if (scanBtn) {
+        scanBtn.textContent = latestStatus.scanning ? 'Scanning...' : 'Scan Now';
+        scanBtn.disabled = !!latestStatus.scanning;
+      }
+      const wizBtn = document.getElementById('btn-setup-wizard');
+      if (wizBtn) {
+        wizBtn.style.display = configs.length === 0 ? 'inline-flex' : 'none';
       }
       const hdrChk = document.getElementById('hdr-dry-toggle');
       const hdrWrap = document.getElementById('hdr-dry-wrap');
