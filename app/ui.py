@@ -1385,7 +1385,14 @@ UI_HTML = """<!DOCTYPE html>
               <span style="font-size:12px;color:var(--muted);">Scan Paths:</span>
               ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
             </div>
-            ${(r.errors || []).length ? `<div class="notice err">${r.errors.map(esc).join('<br/>')}</div>` : ''}
+            ${(r.errors || []).length ? (() => {
+              const cfgInst = ((latestStatus && latestStatus.instances) || []).find(i => i.name === r.instance);
+              const errUrl = cfgInst && cfgInst.url ? cfgInst.url.replace(/\\/+$/, '') + '/settings/mediamanagement' : '';
+              return `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div>${r.errors.map(esc).join('<br/>')}</div>
+                ${errUrl ? `<a href="${esc(errUrl)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);text-decoration:none;font-size:12px;white-space:nowrap;">Open ${esc(r.instance.toUpperCase())} Settings &#8599;</a>` : ''}
+              </div>`;
+            })() : ''}
             ${filtered.length ? `<div class="table-scroll" data-inst="${esc(r.instance)}"><table>
               <thead><tr>
                 <th style="width:30px;"></th>
@@ -1540,7 +1547,7 @@ UI_HTML = """<!DOCTYPE html>
         return `<div style="margin-bottom:16px;border:1px solid var(--border);border-radius:10px;overflow:hidden;">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;background:var(--panel-2);border-bottom:1px solid var(--border);">
             <div style="display:flex;align-items:center;gap:8px;">${pill}${showName} <span style="font-size:12px;color:var(--muted);">${inst.type === 'radarr' ? 'Movies' : 'TV Shows'} &middot; ${paths.length} librar${paths.length === 1 ? 'y' : 'ies'}</span></div>
-            <span class="mono" style="font-size:11px;color:var(--muted);">${esc(inst.url)}</span>
+            <a href="${esc(inst.url)}" target="_blank" rel="noopener" class="mono" style="font-size:11px;color:var(--accent);text-decoration:none;">${esc(inst.url)} &#8599;</a>
           </div>
           <table>
             <thead><tr><th>Library</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
@@ -1899,15 +1906,20 @@ UI_HTML = """<!DOCTYPE html>
           return `<div style="margin:3px 0;color:${color};font-size:12px;"><strong>${icon}</strong> ${esc(c.text)}</div>`;
         }).join('');
         let fixHtml = '';
+        const openArrLink = data.media_management_url
+          ? `<a href="${esc(data.media_management_url)}" target="_blank" rel="noopener" class="btn sm" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);text-decoration:none;font-size:12px;">Open ${esc(data.instance_label || 'Arr')} Media Management &#8599;</a>`
+          : '';
         if (!data.all_good && data.suggested_root) {
-          fixHtml = `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          fixHtml = `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="sm primary" onclick="applyVerifiedLibrarySuggestion(${esc(JSON.stringify(data.suggested_root))}, ${esc(JSON.stringify(data.suggested_arr_path || data.suggested_root))})">Auto-Fill Root (${esc(data.suggested_root)}) &amp; Arr Path</button>
+            ${openArrLink}
           </div>`;
-        } else if (!data.all_good && (data.arr_roots || []).length) {
-          fixHtml = `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <span style="font-size:11px;color:var(--muted);">Use Arr Root:</span>
-            ${data.arr_roots.map(r => `<button type="button" class="sm" onclick="document.getElementById('edit-lib-root').value=${esc(JSON.stringify(r))};checkEditLibPathWarning();verifyEditLibrary();">${esc(r)}</button>`).join('')}
-          </div>`;
+        } else if (!data.all_good) {
+          const rootBtns = (data.arr_roots || []).length
+            ? `<span style="font-size:11px;color:var(--muted);">Use Arr Root:</span>` +
+              data.arr_roots.map(r => `<button type="button" class="sm" onclick="document.getElementById('edit-lib-root').value=${esc(JSON.stringify(r))};checkEditLibPathWarning();verifyEditLibrary();">${esc(r)}</button>`).join('')
+            : '';
+          fixHtml = `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">${rootBtns}${openArrLink}</div>`;
         }
         fb.innerHTML = `<div class="notice ${data.all_good ? 'ok' : 'err'}">
           <div style="font-weight:600;margin-bottom:4px;">${data.all_good ? 'All checks passed — ready to save &amp; scan!' : 'Path issues found:'}</div>
@@ -3026,6 +3038,8 @@ UI_HTML = """<!DOCTYPE html>
       wizLastSuggestions = [];
       const htmlLines = [];
       let allOk = true;
+      const openLinks = [];
+      const seenOpenUrls = new Set();
       for (let i = 0; i < wizLibraries.length; i++) {
         const lib = wizLibraries[i];
         const app = wizApps.find(a => a.name === lib.app) || wizApps[0] || {};
@@ -3044,7 +3058,13 @@ UI_HTML = """<!DOCTYPE html>
             }),
           });
           const data = await resp.json();
-          if (!data.all_good) allOk = false;
+          if (!data.all_good) {
+            allOk = false;
+            if (data.media_management_url && !seenOpenUrls.has(data.media_management_url)) {
+              seenOpenUrls.add(data.media_management_url);
+              openLinks.push(`<a href="${esc(data.media_management_url)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);text-decoration:none;font-size:12px;">Open ${esc(data.instance_label || 'Arr')} Media Management &#8599;</a>`);
+            }
+          }
           if (!data.all_good && data.suggested_root) {
             wizLastSuggestions.push({ idx: i, root: data.suggested_root, arr_path: data.suggested_arr_path || data.suggested_root });
           }
@@ -3056,8 +3076,8 @@ UI_HTML = """<!DOCTYPE html>
           htmlLines.push(`<div style="margin:3px 0;font-size:12px;color:var(--err);">&#10007; <strong>${esc(lib.library || lib.scan_path)}</strong>: ${esc(String(e))}</div>`);
         }
       }
-      const fixBtn = wizLastSuggestions.length
-        ? `<div style="margin-top:8px;"><button type="button" class="sm primary" onclick="wizApplySuggestedPaths()">Auto-Fill ${wizLastSuggestions.length} Mismatched Root(s) &amp; Arr Path(s)</button></div>`
+      const fixBtn = (wizLastSuggestions.length || openLinks.length)
+        ? `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">${wizLastSuggestions.length ? `<button type="button" class="sm primary" onclick="wizApplySuggestedPaths()">Auto-Fill ${wizLastSuggestions.length} Mismatched Root(s) &amp; Arr Path(s)</button>` : ''}${openLinks.join('')}</div>`
         : '';
       fb.innerHTML = `<div class="notice ${allOk ? 'ok' : 'err'}">
         <div style="font-weight:600;margin-bottom:4px;">${allOk ? 'All library paths verified!' : 'Some library paths need adjustment:'}</div>

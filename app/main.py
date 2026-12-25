@@ -643,12 +643,16 @@ class ScannerRunner:
             checks.append({"level": "err", "text": f"Could not reach {label} ({arr_url}): {exc}"})
 
         all_good = all(c["level"] == "ok" for c in checks)
+        clean_url = arr_url.rstrip("/")
         return {
             "all_good": all_good,
             "checks": checks,
             "arr_roots": arr_roots,
             "suggested_root": suggested_root,
             "suggested_arr_path": suggested_arr_path,
+            "arr_url": clean_url,
+            "media_management_url": f"{clean_url}/settings/mediamanagement" if clean_url else "",
+            "instance_label": label,
         }
 
     def add_library_path(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
