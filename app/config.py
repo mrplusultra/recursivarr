@@ -177,6 +177,14 @@ class AppConfig:
     health_port: int = 8787
     request_timeout: int = 30
     ignored_paths: list[str] = field(default_factory=list)
+    schedule_mode: str = "interval"  # off | interval | daily | weekly | monthly | once
+    schedule_time: str = "03:00"  # HH:MM (24h local TZ)
+    schedule_days: list[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])  # 0=Mon..6=Sun
+    schedule_day_of_month: int = 1
+    schedule_date: str = ""  # YYYY-MM-DD for 'once'
+    watch_new_content: bool = False
+    watch_interval_seconds: int = 60
+    skip_startup_scan_if_cached: bool = True
 
 
 def _parse_bool(value: str | bool | None, default: bool = False) -> bool:
@@ -340,6 +348,22 @@ def load_config(config_file: str | None = None) -> AppConfig:
     raw_ignored = global_cfg.get("ignored_paths") or []
     ignored_paths = [str(p).strip().rstrip("/") for p in raw_ignored if str(p).strip()]
 
+    default_sched_mode = "interval" if scan_interval > 0 else "off"
+    schedule_mode = str(global_cfg.get("schedule_mode", default_sched_mode)).strip().lower()
+    if schedule_mode not in ("off", "interval", "daily", "weekly", "monthly", "once"):
+        schedule_mode = default_sched_mode
+    schedule_time = str(global_cfg.get("schedule_time", "03:00")).strip() or "03:00"
+    raw_days = global_cfg.get("schedule_days")
+    if isinstance(raw_days, list):
+        schedule_days = sorted({int(d) for d in raw_days if 0 <= int(d) <= 6})
+    else:
+        schedule_days = [0, 1, 2, 3, 4, 5, 6]
+    schedule_day_of_month = max(1, min(31, int(global_cfg.get("schedule_day_of_month", 1))))
+    schedule_date = str(global_cfg.get("schedule_date", "")).strip()
+    watch_new_content = _parse_bool(global_cfg.get("watch_new_content"), default=False)
+    watch_interval_seconds = max(15, int(global_cfg.get("watch_interval_seconds", 60)))
+    skip_startup_scan_if_cached = _parse_bool(global_cfg.get("skip_startup_scan_if_cached"), default=True)
+
     return AppConfig(
         instances=instances,
         scan_interval_minutes=scan_interval,
@@ -348,6 +372,14 @@ def load_config(config_file: str | None = None) -> AppConfig:
         health_port=health_port,
         request_timeout=request_timeout,
         ignored_paths=ignored_paths,
+        schedule_mode=schedule_mode,
+        schedule_time=schedule_time,
+        schedule_days=schedule_days,
+        schedule_day_of_month=schedule_day_of_month,
+        schedule_date=schedule_date,
+        watch_new_content=watch_new_content,
+        watch_interval_seconds=watch_interval_seconds,
+        skip_startup_scan_if_cached=skip_startup_scan_if_cached,
     )
 
 
@@ -363,6 +395,14 @@ def save_config(config: AppConfig, config_file: str | None = None) -> Path:
             "health_port": config.health_port,
             "request_timeout": config.request_timeout,
             "ignored_paths": list(config.ignored_paths),
+            "schedule_mode": config.schedule_mode,
+            "schedule_time": config.schedule_time,
+            "schedule_days": list(config.schedule_days),
+            "schedule_day_of_month": config.schedule_day_of_month,
+            "schedule_date": config.schedule_date,
+            "watch_new_content": config.watch_new_content,
+            "watch_interval_seconds": config.watch_interval_seconds,
+            "skip_startup_scan_if_cached": config.skip_startup_scan_if_cached,
         },
         "instances": [inst.to_yaml_dict() for inst in config.instances],
     }

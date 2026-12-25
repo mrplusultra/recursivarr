@@ -235,6 +235,129 @@ class ScannerRunner:
         self.scan_progress_by_instance: dict[str, dict[str, Any]] = {}
         self._live_summaries: dict[str, Any] = {}
         self.activity_log: list[dict[str, str]] = []
+        self._reschedule_only: bool = False
+        self._once_mode: bool = False
+        self._folder_snapshot: set[str] | None = None
+        self._load_scan_cache()
+
+    def _cache_path(self) -> Path:
+        cfg_path = Path(self.config_file or os.environ.get("CONFIG_FILE", "/config/config.yml"))
+        return cfg_path.parent / "scan_cache.json"
+
+    def _load_scan_cache(self) -> None:
+        cp = self._cache_path()
+        if not cp.is_file():
+            return
+        try:
+            data = json.loads(cp.read_text(encoding="utf-8"))
+            if isinstance(data.get("last_results"), list):
+                self.last_results = data["last_results"]
+            if data.get("last_run_at"):
+                self.last_run_at = str(data["last_run_at"])
+            if isinstance(data.get("activity_log"), list):
+                self.activity_log = data["activity_log"][-30:]
+            logger.info("Loaded cached scan results (%d instance(s)) from %s", len(self.last_results), cp)
+        except Exception as exc:
+            logger.warning("Could not load scan cache %s: %s", cp, exc)
+
+    def _save_scan_cache(self) -> None:
+        cp = self._cache_path()
+        try:
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cp.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "last_run_at": self.last_run_at,
+                        "last_results": self.last_results,
+                        "activity_log": self.activity_log[-30:],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, cp)
+        except Exception as exc:
+            logger.warning("Could not save scan cache %s: %s", cp, exc)
+
+    def _snapshot_folders(self) -> set[str]:
+        """Lightweight snapshot of all subdirectories under configured scan paths for new-content watching."""
+        found: set[str] = set()
+        for inst in self.config.instances:
+            for pm in inst.paths:
+                base = pm.scan_path
+                if not os.path.isdir(base):
+                    continue
+                try:
+                    for root, dirs, _files in os.walk(base):
+                        dirs[:] = [
+                            d for d in dirs
+                            if not d.startswith(".") and d.lower() not in ("_unpack", "_failed", "_inter", "@eadir", "#recycle")
+                        ]
+                        found.add(root)
+                except OSError:
+                    continue
+        return found
+
+    def _compute_next_run(self, now: datetime | None = None) -> datetime | None:
+        import calendar
+        now_local = now or datetime.now().astimezone()
+        mode = (self.config.schedule_mode or "interval").lower()
+        if mode == "off":
+            return None
+        if mode == "interval":
+            mins = int(self.config.scan_interval_minutes or 0)
+            if mins <= 0:
+                return None
+            return now_local + timedelta(minutes=mins)
+
+        try:
+            hh_s, mm_s = (self.config.schedule_time or "03:00").split(":", 1)
+            hh, mm = max(0, min(23, int(hh_s))), max(0, min(59, int(mm_s)))
+        except Exception:
+            hh, mm = 3, 0
+
+        if mode == "daily":
+            cand = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if cand <= now_local:
+                cand += timedelta(days=1)
+            return cand
+
+        if mode == "weekly":
+            days = sorted({int(d) for d in (self.config.schedule_days or []) if 0 <= int(d) <= 6})
+            if not days:
+                return None
+            for offset in range(0, 8):
+                cand = (now_local + timedelta(days=offset)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+                if cand.weekday() in days and cand > now_local:
+                    return cand
+            return None
+
+        if mode == "monthly":
+            dom = max(1, min(31, int(self.config.schedule_day_of_month or 1)))
+            y, m = now_local.year, now_local.month
+            for _ in range(0, 14):
+                last_day = calendar.monthrange(y, m)[1]
+                cand = now_local.replace(year=y, month=m, day=min(dom, last_day), hour=hh, minute=mm, second=0, microsecond=0)
+                if cand > now_local:
+                    return cand
+                m += 1
+                if m > 12:
+                    m = 1
+                    y += 1
+            return None
+
+        if mode == "once":
+            ds = (self.config.schedule_date or "").strip()
+            if not ds:
+                return None
+            try:
+                y, m, d = (int(x) for x in ds.split("-"))
+                cand = now_local.replace(year=y, month=m, day=d, hour=hh, minute=mm, second=0, microsecond=0)
+                return cand if cand > now_local else None
+            except Exception:
+                return None
+
+        return None
 
     def _log_event(self, level: str, message: str) -> None:
         self.activity_log.append(
@@ -408,8 +531,10 @@ class ScannerRunner:
                         merged.append(prev)
                 merged.extend(by_name.values())
                 self.last_results = merged
+                self._save_scan_cache()
                 return merged
             self.last_results = results
+            self._save_scan_cache()
             return results
         finally:
             self.is_scanning = False
@@ -1466,6 +1591,31 @@ class ScannerRunner:
             self.config.ignored_paths = [
                 str(p).strip().rstrip("/") for p in data["ignored_paths"] if str(p).strip()
             ]
+        if "schedule_mode" in data:
+            sm = str(data["schedule_mode"]).strip().lower()
+            if sm in ("off", "interval", "daily", "weekly", "monthly", "once"):
+                self.config.schedule_mode = sm
+        if "schedule_time" in data and str(data["schedule_time"]).strip():
+            self.config.schedule_time = str(data["schedule_time"]).strip()
+        if "schedule_days" in data and isinstance(data["schedule_days"], list):
+            self.config.schedule_days = sorted({int(d) for d in data["schedule_days"] if 0 <= int(d) <= 6})
+        if "schedule_day_of_month" in data:
+            self.config.schedule_day_of_month = max(1, min(31, int(data["schedule_day_of_month"] or 1)))
+        if "schedule_date" in data:
+            self.config.schedule_date = str(data["schedule_date"] or "").strip()
+        if "watch_new_content" in data:
+            self.config.watch_new_content = bool(data["watch_new_content"])
+            if self.config.watch_new_content and self._folder_snapshot is None:
+                self._folder_snapshot = self._snapshot_folders()
+        if "watch_interval_seconds" in data:
+            self.config.watch_interval_seconds = max(15, int(data["watch_interval_seconds"] or 60))
+        if "skip_startup_scan_if_cached" in data:
+            self.config.skip_startup_scan_if_cached = bool(data["skip_startup_scan_if_cached"])
+
+        nxt = self._compute_next_run()
+        self.next_run_at = nxt.isoformat() if nxt else None
+        self._reschedule_only = True
+        self._trigger_event.set()
         try:
             save_config(self.config, config_file=self.config_file)
             return True
@@ -1519,6 +1669,15 @@ class ScannerRunner:
             "scanning": self.is_scanning,
             "dry_run": self.config.dry_run,
             "scan_interval_minutes": self.config.scan_interval_minutes,
+            "schedule_mode": self.config.schedule_mode,
+            "schedule_time": self.config.schedule_time,
+            "schedule_days": list(self.config.schedule_days),
+            "schedule_day_of_month": self.config.schedule_day_of_month,
+            "schedule_date": self.config.schedule_date,
+            "watch_new_content": self.config.watch_new_content,
+            "watch_interval_seconds": self.config.watch_interval_seconds,
+            "skip_startup_scan_if_cached": self.config.skip_startup_scan_if_cached,
+            "server_timezone": datetime.now().astimezone().tzname() or "UTC",
             "log_level": self.config.log_level,
             "ignored_paths": list(self.config.ignored_paths),
             "instances": [inst.name for inst in self.config.instances],
@@ -1533,28 +1692,89 @@ class ScannerRunner:
         }
 
     def run_forever(self) -> None:
-        interval_secs = self.config.scan_interval_minutes * 60
-        while not self._stop_event.is_set():
-            override = self._pending_dry_run
-            selected = self._pending_selected
-            lib_filter = self._pending_library
-            self._pending_dry_run = None
-            self._pending_selected = None
-            self._pending_library = None
+        if self._once_mode:
             if self.config.instances:
-                self.run_once(
-                    dry_run_override=override,
-                    selected_by_instance=selected,
-                    library_filter=lib_filter,
-                )
-            if interval_secs <= 0:
-                break
-            self.next_run_at = (
-                datetime.now(timezone.utc) + timedelta(seconds=interval_secs)
-            ).isoformat()
-            logger.info("Next scan in %d minute(s).", self.config.scan_interval_minutes)
-            self._trigger_event.clear()
-            self._trigger_event.wait(timeout=interval_secs)
+                self.run_once()
+            return
+
+        if self.config.watch_new_content:
+            self._folder_snapshot = self._snapshot_folders()
+
+        skip_initial = bool(self.config.skip_startup_scan_if_cached and self.last_results)
+        if skip_initial:
+            logger.info("Using cached scan results from %s — skipping startup rescan.", self.last_run_at or "disk")
+        elif self.config.instances:
+            self.run_once()
+            if self.config.watch_new_content:
+                self._folder_snapshot = self._snapshot_folders()
+
+        while not self._stop_event.is_set():
+            nxt = self._compute_next_run()
+            self.next_run_at = nxt.isoformat() if nxt else None
+            if nxt:
+                logger.info("Next scheduled scan at %s (%s).", nxt.strftime("%Y-%m-%d %H:%M %Z"), self.config.schedule_mode)
+
+            # Wait in bounded slices so auto-watch and schedule edits respond promptly
+            should_scan = False
+            while not self._stop_event.is_set():
+                now_local = datetime.now().astimezone()
+                if nxt is not None and now_local >= nxt:
+                    should_scan = True
+                    if self.config.schedule_mode == "once":
+                        self.config.schedule_mode = "off"
+                        try:
+                            save_config(self.config, config_file=self.config_file)
+                        except OSError:
+                            pass
+                    break
+
+                wait_secs = 60.0
+                if nxt is not None:
+                    wait_secs = min(wait_secs, max(1.0, (nxt - now_local).total_seconds()))
+                if self.config.watch_new_content:
+                    wait_secs = min(wait_secs, float(max(15, self.config.watch_interval_seconds)))
+
+                self._trigger_event.clear()
+                triggered = self._trigger_event.wait(timeout=wait_secs)
+                if self._stop_event.is_set():
+                    return
+                if triggered:
+                    if self._reschedule_only:
+                        self._reschedule_only = False
+                        nxt = self._compute_next_run()
+                        self.next_run_at = nxt.isoformat() if nxt else None
+                        continue
+                    should_scan = True
+                    break
+
+                if self.config.watch_new_content and self.config.instances and not self.is_scanning:
+                    cur_snap = self._snapshot_folders()
+                    if self._folder_snapshot is None:
+                        self._folder_snapshot = cur_snap
+                    else:
+                        new_dirs = cur_snap - self._folder_snapshot
+                        if new_dirs:
+                            self._folder_snapshot = cur_snap
+                            self._log_event("info", f"Auto-Watch detected {len(new_dirs)} new folder(s) — starting scan")
+                            logger.info("Auto-Watch detected %d new folder(s) — starting scan.", len(new_dirs))
+                            should_scan = True
+                            break
+
+            if should_scan and not self._stop_event.is_set():
+                override = self._pending_dry_run
+                selected = self._pending_selected
+                lib_filter = self._pending_library
+                self._pending_dry_run = None
+                self._pending_selected = None
+                self._pending_library = None
+                if self.config.instances:
+                    self.run_once(
+                        dry_run_override=override,
+                        selected_by_instance=selected,
+                        library_filter=lib_filter,
+                    )
+                    if self.config.watch_new_content:
+                        self._folder_snapshot = self._snapshot_folders()
 
 
 def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
@@ -1914,6 +2134,8 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     runner = ScannerRunner(config, config_file=args.config)
+    if args.once:
+        runner._once_mode = True
 
     def _handle_signal(signum: int, _frame: Any) -> None:
         logger.info("Received signal %d; shutting down...", signum)
@@ -1923,7 +2145,7 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _handle_signal)
 
     server: ThreadingHTTPServer | None = None
-    if config.scan_interval_minutes > 0 and config.health_port > 0:
+    if not args.once and config.health_port > 0:
         server = _start_http_server(runner, config.health_port)
 
     try:
@@ -1934,7 +2156,7 @@ def main(argv: list[str] | None = None) -> int:
             server.server_close()
 
     has_errors = any(r.get("errors") for r in runner.last_results)
-    return 1 if (config.scan_interval_minutes == 0 and has_errors) else 0
+    return 1 if (args.once and has_errors) else 0
 
 
 if __name__ == "__main__":

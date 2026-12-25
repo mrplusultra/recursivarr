@@ -600,15 +600,38 @@ UI_HTML = """<!DOCTYPE html>
 
       <div class="panel">
         <div class="panel-header">
-          <div class="panel-title">Global Scanner Settings</div>
-          <span style="font-size:12px;color:var(--muted);">Saved to <code>/config/config.yml</code></span>
+          <div class="panel-title">Scan Schedule, Auto-Watch &amp; Cache</div>
+          <span id="next-run-pill" style="font-size:12px;color:var(--muted);">Saved to <code>/config/config.yml</code></span>
         </div>
         <div class="panel-body">
           <div id="settings-feedback"></div>
           <div class="form-grid">
             <div class="field">
-              <label>Scan Interval (minutes, 0 = manual only)</label>
-              <input id="set-interval" type="number" min="0" value="60" />
+              <label>Schedule Frequency</label>
+              <select id="set-sched-mode" onchange="toggleScheduleFields()">
+                <option value="off">Off (Manual / Auto-Watch only)</option>
+                <option value="interval">Interval (Every N minutes)</option>
+                <option value="daily">Daily (Exact Time)</option>
+                <option value="weekly">Weekly (Exact Days &amp; Time)</option>
+                <option value="monthly">Monthly (Exact Day &amp; Time)</option>
+                <option value="once">One-Time (Exact Date &amp; Time)</option>
+              </select>
+            </div>
+            <div class="field" id="sched-interval-wrap">
+              <label>Interval (minutes)</label>
+              <input id="set-interval" type="number" min="1" value="60" />
+            </div>
+            <div class="field" id="sched-time-wrap" style="display:none;">
+              <label>Exact Time (24h, <span id="sched-tz-label">local</span>)</label>
+              <input id="set-sched-time" type="time" value="03:00" />
+            </div>
+            <div class="field" id="sched-dom-wrap" style="display:none;">
+              <label>Day of Month (1–31)</label>
+              <input id="set-sched-dom" type="number" min="1" max="31" value="1" />
+            </div>
+            <div class="field" id="sched-date-wrap" style="display:none;">
+              <label>Exact Date</label>
+              <input id="set-sched-date" type="date" />
             </div>
             <div class="field">
               <label>Log Level</label>
@@ -619,10 +642,32 @@ UI_HTML = """<!DOCTYPE html>
               </select>
             </div>
           </div>
-          <div style="margin-bottom:14px;">
+          <div id="sched-days-wrap" style="display:none;margin-bottom:12px;">
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:6px;">Days of Week</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="sched-days-btns">
+              <button type="button" class="filter-btn" data-dow="0" onclick="toggleSchedDay(0)">Mon</button>
+              <button type="button" class="filter-btn" data-dow="1" onclick="toggleSchedDay(1)">Tue</button>
+              <button type="button" class="filter-btn" data-dow="2" onclick="toggleSchedDay(2)">Wed</button>
+              <button type="button" class="filter-btn" data-dow="3" onclick="toggleSchedDay(3)">Thu</button>
+              <button type="button" class="filter-btn" data-dow="4" onclick="toggleSchedDay(4)">Fri</button>
+              <button type="button" class="filter-btn" data-dow="5" onclick="toggleSchedDay(5)">Sat</button>
+              <button type="button" class="filter-btn" data-dow="6" onclick="toggleSchedDay(6)">Sun</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+            <label class="checkbox-row">
+              <input id="set-watch" type="checkbox" />
+              <span><strong>Auto-Watch for New Content</strong> — automatically detect newly added folders every</span>
+              <input id="set-watch-secs" type="number" min="15" value="60" style="width:70px;padding:3px 6px;" />
+              <span>seconds and trigger a scan</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="set-skip-startup" type="checkbox" checked />
+              <span><strong>Keep Cached Results Across Updates</strong> — load <code>/config/scan_cache.json</code> on restart instead of running a full rescan on boot</span>
+            </label>
             <label class="checkbox-row"><input id="set-dryrun" type="checkbox" /> Default scheduled scans to Dry Run (safe preview mode — nothing written automatically)</label>
           </div>
-          <button class="primary" onclick="saveSettings()">Save Settings</button>
+          <button class="primary" onclick="saveSettings()">Save Schedule &amp; Settings</button>
         </div>
       </div>
 
@@ -2226,13 +2271,73 @@ UI_HTML = """<!DOCTYPE html>
       else await refreshStatus();
     }
 
+    let schedSelectedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
+    let settingsInitialized = false;
+
+    function toggleSchedDay(d) {
+      if (schedSelectedDays.has(d)) schedSelectedDays.delete(d);
+      else schedSelectedDays.add(d);
+      renderSchedDayButtons();
+    }
+
+    function renderSchedDayButtons() {
+      document.querySelectorAll('#sched-days-btns [data-dow]').forEach(btn => {
+        const d = parseInt(btn.getAttribute('data-dow'), 10);
+        btn.classList.toggle('active', schedSelectedDays.has(d));
+      });
+    }
+
+    function toggleScheduleFields() {
+      const mode = document.getElementById('set-sched-mode')?.value || 'interval';
+      const show = (id, cond) => { const el = document.getElementById(id); if (el) el.style.display = cond ? '' : 'none'; };
+      show('sched-interval-wrap', mode === 'interval');
+      show('sched-time-wrap', ['daily', 'weekly', 'monthly', 'once'].includes(mode));
+      show('sched-days-wrap', mode === 'weekly');
+      show('sched-dom-wrap', mode === 'monthly');
+      show('sched-date-wrap', mode === 'once');
+    }
+
     function renderSettings(status) {
-      const iv = document.getElementById('set-interval');
-      if (iv && document.activeElement !== iv) iv.value = status.scan_interval_minutes ?? 60;
-      const ll = document.getElementById('set-loglevel');
-      if (ll && document.activeElement !== ll) ll.value = status.log_level || 'INFO';
-      const dr = document.getElementById('set-dryrun');
-      if (dr) dr.checked = !!status.dry_run;
+      const nr = document.getElementById('next-run-pill');
+      if (nr) {
+        if (status.next_run_at) {
+          const d = new Date(status.next_run_at);
+          nr.innerHTML = `Next run: <strong>${esc(d.toLocaleString())}</strong> (${esc(status.server_timezone || 'local')})`;
+        } else {
+          nr.innerHTML = status.watch_new_content
+            ? 'Schedule: <strong>Auto-Watch only</strong>'
+            : 'Schedule: <strong>Manual only</strong>';
+        }
+      }
+      const tzLbl = document.getElementById('sched-tz-label');
+      if (tzLbl && status.server_timezone) tzLbl.textContent = status.server_timezone;
+
+      if (!settingsInitialized) {
+        settingsInitialized = true;
+        const sm = document.getElementById('set-sched-mode');
+        if (sm) sm.value = status.schedule_mode || 'interval';
+        const iv = document.getElementById('set-interval');
+        if (iv) iv.value = status.scan_interval_minutes ?? 60;
+        const st = document.getElementById('set-sched-time');
+        if (st) st.value = status.schedule_time || '03:00';
+        const dom = document.getElementById('set-sched-dom');
+        if (dom) dom.value = status.schedule_day_of_month ?? 1;
+        const sd = document.getElementById('set-sched-date');
+        if (sd) sd.value = status.schedule_date || '';
+        schedSelectedDays = new Set(Array.isArray(status.schedule_days) ? status.schedule_days : [0,1,2,3,4,5,6]);
+        renderSchedDayButtons();
+        toggleScheduleFields();
+        const w = document.getElementById('set-watch');
+        if (w) w.checked = !!status.watch_new_content;
+        const ws = document.getElementById('set-watch-secs');
+        if (ws) ws.value = status.watch_interval_seconds ?? 60;
+        const ss = document.getElementById('set-skip-startup');
+        if (ss) ss.checked = status.skip_startup_scan_if_cached !== false;
+        const ll = document.getElementById('set-loglevel');
+        if (ll) ll.value = status.log_level || 'INFO';
+        const dr = document.getElementById('set-dryrun');
+        if (dr) dr.checked = !!status.dry_run;
+      }
       const ignored = status.ignored_paths || [];
       document.getElementById('ignored-count').textContent = `${ignored.length} ignored`;
       const el = document.getElementById('ignored-list');
@@ -2250,18 +2355,27 @@ UI_HTML = """<!DOCTYPE html>
 
     async function saveSettings() {
       const fb = document.getElementById('settings-feedback');
+      const mode = document.getElementById('set-sched-mode').value;
       const resp = await fetch('/api/settings', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
+          schedule_mode: mode,
           scan_interval_minutes: parseInt(document.getElementById('set-interval').value || '60', 10),
+          schedule_time: document.getElementById('set-sched-time').value || '03:00',
+          schedule_days: Array.from(schedSelectedDays).sort(),
+          schedule_day_of_month: parseInt(document.getElementById('set-sched-dom').value || '1', 10),
+          schedule_date: document.getElementById('set-sched-date').value || '',
+          watch_new_content: document.getElementById('set-watch').checked,
+          watch_interval_seconds: parseInt(document.getElementById('set-watch-secs').value || '60', 10),
+          skip_startup_scan_if_cached: document.getElementById('set-skip-startup').checked,
           log_level: document.getElementById('set-loglevel').value,
           dry_run: document.getElementById('set-dryrun').checked,
         })
       });
       const data = await resp.json();
       fb.innerHTML = data.ok
-        ? `<div class="notice ok">Settings saved${data.persisted ? ' to <code>/config/config.yml</code>' : ''}.</div>`
+        ? `<div class="notice ok">Schedule &amp; settings saved${data.persisted ? ' to <code>/config/config.yml</code>' : ''}.</div>`
         : `<div class="notice err">Error: ${esc(data.error)}</div>`;
       await refreshStatus();
     }
