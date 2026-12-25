@@ -2708,6 +2708,30 @@ UI_HTML = """<!DOCTYPE html>
       if (!el) return;
       const results = status.last_results || [];
       if (status.scanning) {
+        const byInst = Object.values(status.scan_progress_by_instance || {});
+        if (byInst.length > 0) {
+          const rows = byInst.map(sp => {
+            const pct = sp.total > 0 ? Math.min(100, Math.round((sp.current / sp.total) * 100)) : (sp.phase === 'done' ? 100 : 0);
+            const detail = sp.phase === 'done'
+              ? `Done (${sp.total} items)`
+              : (sp.phase === 'error'
+                  ? `Error: ${esc(sp.item || '')}`
+                  : (sp.phase === 'matching' && sp.total > 0
+                      ? `${esc(sp.library || '')}: matching <strong>${sp.current} / ${sp.total}</strong> &mdash; <span class="mono">${esc(sp.item || '')}</span>`
+                      : (sp.phase === 'walking'
+                          ? `Walking <span class="mono">${esc(sp.item || '')}</span>...`
+                          : 'Connecting...')));
+            return `<div style="margin-top:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;">
+                <span><span class="pill ${sp.arr_type === 'radarr' ? 'radarr' : 'sonarr'}" style="font-size:10px;margin-right:6px;">${esc((sp.instance || '').toUpperCase())}</span>${detail}</span>
+                <span class="pill ${sp.phase === 'done' ? 'green' : 'accent'}" style="font-size:10px;">${sp.total > 0 || sp.phase === 'done' ? pct + '%' : 'Running'}</span>
+              </div>
+              ${(sp.total > 0 || sp.phase === 'done') ? `<div style="margin-top:4px;height:5px;background:var(--panel);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${sp.phase === 'done' ? '#4ade80' : 'var(--accent)'};transition:width 0.25s ease;"></div></div>` : ''}
+            </div>`;
+          }).join('');
+          el.innerHTML = `<div class="notice"><strong>Scanning in parallel...</strong>${rows}</div>`;
+          return;
+        }
         const sp = status.scan_progress || {};
         const pct = sp.total > 0 ? Math.min(100, Math.round((sp.current / sp.total) * 100)) : 0;
         const detail = sp.phase === 'matching' && sp.total > 0

@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -219,6 +220,7 @@ class ScannerRunner:
         self.config = config
         self.config_file = config_file
         self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._trigger_event = threading.Event()
         self._pending_dry_run: bool | None = None
@@ -228,6 +230,7 @@ class ScannerRunner:
         self.last_results: list[dict[str, Any]] = []
         self.is_scanning: bool = False
         self.scan_progress: dict[str, Any] | None = None
+        self.scan_progress_by_instance: dict[str, dict[str, Any]] = {}
         self._live_summaries: dict[str, Any] = {}
         self.activity_log: list[dict[str, str]] = []
 
@@ -254,79 +257,128 @@ class ScannerRunner:
             return self.last_results
 
         effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
+        instances = list(self.config.instances)
         self.is_scanning = True
-        self._live_summaries = {}
+        with self._state_lock:
+            self._live_summaries = {}
+            self.scan_progress_by_instance = {
+                inst.name: {
+                    "instance": inst.name,
+                    "arr_type": inst.type,
+                    "library": "",
+                    "phase": "starting",
+                    "current": 0,
+                    "total": 0,
+                    "item": "",
+                }
+                for inst in instances
+            }
         self.scan_progress = {"phase": "starting", "current": 0, "total": 0, "item": "", "instance": "", "library": ""}
         self._log_event(
             "info",
-            f"Started {'Dry Run' if effective_dry_run else 'Live'} scan across {len(self.config.instances)} app(s).",
+            f"Started parallel {'Dry Run' if effective_dry_run else 'Live'} scan across {len(instances)} app(s).",
         )
 
         def _on_progress(info: dict[str, Any]) -> None:
-            self.scan_progress = {
-                "instance": info.get("instance", ""),
+            inst_name = str(info.get("instance", ""))
+            entry = {
+                "instance": inst_name,
                 "library": info.get("library", ""),
                 "phase": info.get("phase", ""),
                 "current": int(info.get("current", 0)),
                 "total": int(info.get("total", 0)),
                 "item": str(info.get("item", "")),
             }
-            if info.get("summary") is not None and info.get("instance"):
-                self._live_summaries[str(info["instance"])] = info["summary"]
+            with self._state_lock:
+                self.scan_progress = entry
+                if inst_name:
+                    prev = self.scan_progress_by_instance.get(inst_name, {})
+                    entry["arr_type"] = prev.get("arr_type", "")
+                    self.scan_progress_by_instance[inst_name] = entry
+                    if info.get("summary") is not None:
+                        self._live_summaries[inst_name] = info["summary"]
             if info.get("log"):
                 self._log_event("info", str(info["log"]))
 
+        def _scan_one(instance: InstanceConfig) -> dict[str, Any]:
+            try:
+                sel = None
+                if selected_by_instance is not None:
+                    sel = selected_by_instance.get(instance.name, set())
+                summary = sync_instance(
+                    instance=instance,
+                    dry_run=effective_dry_run,
+                    request_timeout=self.config.request_timeout,
+                    selected_paths=sel,
+                    ignored_paths=set(self.config.ignored_paths),
+                    progress_cb=_on_progress,
+                )
+                res_dict = summary.to_dict()
+                with self._state_lock:
+                    self._live_summaries[instance.name] = res_dict
+                    self.scan_progress_by_instance[instance.name] = {
+                        "instance": instance.name,
+                        "arr_type": instance.type,
+                        "library": "Done",
+                        "phase": "done",
+                        "current": res_dict.get("discovered_media", 0),
+                        "total": res_dict.get("discovered_media", 0),
+                        "item": "",
+                    }
+                if res_dict.get("errors"):
+                    self._log_event(
+                        "error",
+                        f"[{instance.name}] Finished with {len(res_dict['errors'])} error(s): {res_dict['errors'][0]}",
+                    )
+                else:
+                    self._log_event(
+                        "ok",
+                        f"[{instance.name}] Found {res_dict.get('discovered_media', 0)} item(s) "
+                        f"({len(res_dict.get('imported_media', []))} ready/imported, "
+                        f"{res_dict.get('already_in_arr_count', 0)} already in Arr, "
+                        f"{len(res_dict.get('skipped_media', []))} skipped).",
+                    )
+                return res_dict
+            except Exception as exc:
+                logger.exception("[%s] Scan failed: %s", instance.name, exc)
+                self._log_event("error", f"[{instance.name}] Scan failed: {exc}")
+                err_dict = {
+                    "instance": instance.name,
+                    "arr_type": instance.type,
+                    "mode": instance.mode,
+                    "dry_run": effective_dry_run,
+                    "scan_paths": [pm.scan_path for pm in instance.paths],
+                    "errors": [str(exc)],
+                }
+                with self._state_lock:
+                    self._live_summaries[instance.name] = err_dict
+                    self.scan_progress_by_instance[instance.name] = {
+                        "instance": instance.name,
+                        "arr_type": instance.type,
+                        "library": "Error",
+                        "phase": "error",
+                        "current": 0,
+                        "total": 0,
+                        "item": str(exc),
+                    }
+                return err_dict
+
         results: list[dict[str, Any]] = []
         try:
-            for instance in list(self.config.instances):
-                try:
-                    sel = None
-                    if selected_by_instance is not None:
-                        sel = selected_by_instance.get(instance.name, set())
-                    summary = sync_instance(
-                        instance=instance,
-                        dry_run=effective_dry_run,
-                        request_timeout=self.config.request_timeout,
-                        selected_paths=sel,
-                        ignored_paths=set(self.config.ignored_paths),
-                        progress_cb=_on_progress,
-                    )
-                    res_dict = summary.to_dict()
-                    results.append(res_dict)
-                    self._live_summaries[instance.name] = res_dict
-                    if res_dict.get("errors"):
-                        self._log_event(
-                            "error",
-                            f"[{instance.name}] Finished with {len(res_dict['errors'])} error(s): {res_dict['errors'][0]}",
-                        )
-                    else:
-                        self._log_event(
-                            "ok",
-                            f"[{instance.name}] Found {res_dict.get('discovered_media', 0)} item(s) "
-                            f"({len(res_dict.get('imported_media', []))} ready/imported, "
-                            f"{len(res_dict.get('already_in_arr', []))} already in Arr, "
-                            f"{len(res_dict.get('skipped_media', []))} skipped).",
-                        )
-                except Exception as exc:
-                    logger.exception("[%s] Scan failed: %s", instance.name, exc)
-                    self._log_event("error", f"[{instance.name}] Scan failed: {exc}")
-                    results.append(
-                        {
-                            "instance": instance.name,
-                            "arr_type": instance.type,
-                            "mode": instance.mode,
-                            "dry_run": effective_dry_run,
-                            "scan_paths": [pm.scan_path for pm in instance.paths],
-                            "errors": [str(exc)],
-                        }
-                    )
+            if len(instances) <= 1:
+                results = [_scan_one(inst) for inst in instances]
+            else:
+                with ThreadPoolExecutor(max_workers=min(4, len(instances))) as pool:
+                    results = list(pool.map(_scan_one, instances))
             self.last_run_at = datetime.now(timezone.utc).isoformat()
             self.last_results = results
             return results
         finally:
             self.is_scanning = False
             self.scan_progress = None
-            self._live_summaries = {}
+            with self._state_lock:
+                self.scan_progress_by_instance = {}
+                self._live_summaries = {}
             self._lock.release()
 
     def upsert_instance(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
@@ -983,13 +1035,18 @@ class ScannerRunner:
                 label = pm.library or inst.name
                 if label not in libraries:
                     libraries.append(label)
-        if self.is_scanning and self._live_summaries:
-            live_results = [
-                s.to_dict() if hasattr(s, "to_dict") else s
-                for s in list(self._live_summaries.values())
-            ]
-        else:
-            live_results = self.last_results
+        with self._state_lock:
+            if self.is_scanning and self._live_summaries:
+                ordered_names = [i.name for i in self.config.instances if i.name in self._live_summaries]
+                live_results = [
+                    self._live_summaries[n].to_dict()
+                    if hasattr(self._live_summaries[n], "to_dict")
+                    else self._live_summaries[n]
+                    for n in ordered_names
+                ]
+            else:
+                live_results = self.last_results
+            progress_map = dict(self.scan_progress_by_instance)
         return {
             "version": __version__,
             "scanning": self.is_scanning,
@@ -1004,6 +1061,7 @@ class ScannerRunner:
             "next_run_at": self.next_run_at,
             "last_results": live_results,
             "scan_progress": self.scan_progress,
+            "scan_progress_by_instance": progress_map,
             "activity_log": list(reversed(self.activity_log[-20:])),
         }
 
