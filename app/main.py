@@ -1167,6 +1167,15 @@ class ScannerRunner:
         self._log_event("info", f"Plex sync check ({res['server_name']}): {res['matched']} in Plex, {res['missing']} missing")
         return res
 
+    def refresh_plex_libraries(self, arr_type: str = "") -> dict[str, Any]:
+        if not self.config.plex_url or not self.config.plex_token:
+            raise ValueError("Configure Plex URL and X-Plex-Token first")
+        media_type = "movie" if arr_type == "radarr" else ("show" if arr_type == "sonarr" else None)
+        client = PlexClient(self.config.plex_url, self.config.plex_token, timeout=min(self.config.request_timeout, 15))
+        sections = client.refresh_sections(media_type=media_type)
+        self._log_event("info", f"Triggered Plex library scan on: {', '.join(sections) or 'all sections'}")
+        return {"sections": sections}
+
     def refresh_arr_item(self, instance_name: str, arr_path: str) -> dict[str, Any]:
         inst, client, item = self._find_arr_media(instance_name, arr_path)
         client.refresh_media(int(item["id"]))
@@ -1976,6 +1985,10 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/plex/sync-check":
                     res = runner.run_plex_sync_check()
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/plex/refresh":
+                    data = self._read_json()
+                    res = runner.refresh_plex_libraries(arr_type=str(data.get("arr_type", "")))
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/refresh-arr-item":
                     data = self._read_json()

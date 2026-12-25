@@ -100,6 +100,21 @@ class PlexClient:
             "sections": sections,
         }
 
+    def refresh_sections(self, media_type: str | None = None) -> list[str]:
+        """Trigger a Plex library scan on matching sections ('movie', 'show', or all)."""
+        info = self.test_connection()
+        refreshed: list[str] = []
+        for sec in info["sections"]:
+            if media_type and sec["type"] != media_type:
+                continue
+            resp = self.session.get(
+                f"{self.url}/library/sections/{sec['key']}/refresh",
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            refreshed.append(sec["title"])
+        return refreshed
+
     def build_index(self) -> PlexIndex:
         info = self.test_connection()
         idx = PlexIndex(server_name=info["server_name"], sections=info["sections"])
