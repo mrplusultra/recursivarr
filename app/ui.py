@@ -345,14 +345,25 @@ UI_HTML = """<!DOCTYPE html>
         </div>
         <select id="status-filter" onchange="renderDiscovered()">
           <option value="all">All Statuses</option>
+          <option value="missing">Not in Arr (Ready + Needs Match)</option>
           <option value="would_import">Ready to Import</option>
           <option value="verify">Title Only — Verify</option>
-          <option value="imported">Imported</option>
-          <option value="already_in_arr">Already in Arr</option>
           <option value="skipped">Needs Match (Skipped)</option>
+          <option value="already_in_arr">Already in Arr</option>
+          <option value="imported">Imported</option>
+        </select>
+        <select id="sort-by" onchange="renderDiscovered()">
+          <option value="status_first">Sort: Action Needed First</option>
+          <option value="title_asc">Sort: Title (A &rarr; Z)</option>
+          <option value="title_desc">Sort: Title (Z &rarr; A)</option>
+          <option value="year_desc">Sort: Year (Newest)</option>
+          <option value="year_asc">Sort: Year (Oldest)</option>
+          <option value="size_desc">Sort: Size (Largest)</option>
+          <option value="size_asc">Sort: Size (Smallest)</option>
         </select>
         <span id="search-count" style="font-size:12px;color:var(--muted);"></span>
       </div>
+      <div id="status-pills-bar" class="root-chips" style="margin-bottom:8px;"></div>
       <div id="library-filter-bar" class="root-chips" style="margin-bottom:14px;"></div>
       <div id="discovered-container"><div class="empty">Loading scan results...</div></div>
     </section>
@@ -1052,11 +1063,83 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
-    function renderDiscovered() {
-      const results = (latestStatus && latestStatus.last_results) || [];
+    function setStatusFilter(val) {
+      const sel = document.getElementById('status-filter');
+      if (sel) sel.value = val;
+      renderDiscovered();
+    }
+
+    function resetAllFilters() {
+      const q = document.getElementById('search-input');
+      if (q) q.value = '';
+      const st = document.getElementById('status-filter');
+      if (st) st.value = 'all';
+      activeArrFilter = 'all';
+      activeLibraryFilter = 'all';
+      ['all', 'radarr', 'sonarr'].forEach(k => {
+        document.getElementById('filter-' + k)?.classList.toggle('active', k === 'all');
+      });
+      renderLibraryBar();
+      renderDiscovered();
+    }
+
+    function selectFilteredForInstance(instanceName) {
+      const r = (latestStatus?.last_results || []).find(x => x.instance === instanceName);
+      if (!r) return;
+      const filtered = getFilteredItemsForResult(r);
+      if (!selectedMap[instanceName]) selectedMap[instanceName] = new Set();
+      for (const it of filtered) {
+        if (it.status === 'would_import') selectedMap[instanceName].add(it.arr_path);
+      }
+      renderDiscovered();
+      updateImportButton();
+    }
+
+    function getFilteredItemsForResult(r) {
       const query = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
       const statusFilter = document.getElementById('status-filter')?.value || 'all';
+      const sortBy = document.getElementById('sort-by')?.value || 'status_first';
+      const items = r.items || [];
+      const filtered = items.filter(it => {
+        if (statusFilter === 'missing') {
+          if (it.status !== 'would_import' && it.status !== 'skipped') return false;
+        } else if (statusFilter === 'verify') {
+          if (it.match_confidence !== 'title_only') return false;
+        } else if (statusFilter !== 'all' && it.status !== statusFilter) {
+          return false;
+        }
+        if (activeLibraryFilter !== 'all' && (it.library || r.instance) !== activeLibraryFilter) return false;
+        if (!query) return true;
+        const hay = [
+          r.instance, r.arr_type, it.library, it.title, it.folder_name, it.arr_path,
+          it.root_folder, it.external_id, it.year, it.quality, it.size_human, ...(it.tags || [])
+        ].join(' ').toLowerCase();
+        return hay.includes(query);
+      });
+      const statusRank = { would_import: 0, skipped: 1, imported: 2, already_in_arr: 3 };
+      const titleOf = x => String(x.title || x.folder_name || '').toLowerCase();
+      filtered.sort((a, b) => {
+        if (sortBy === 'status_first') {
+          const ra = statusRank[a.status] ?? 9, rb = statusRank[b.status] ?? 9;
+          if (ra !== rb) return ra - rb;
+          return titleOf(a).localeCompare(titleOf(b));
+        }
+        if (sortBy === 'title_asc') return titleOf(a).localeCompare(titleOf(b));
+        if (sortBy === 'title_desc') return titleOf(b).localeCompare(titleOf(a));
+        if (sortBy === 'year_desc') return (Number(b.year) || 0) - (Number(a.year) || 0);
+        if (sortBy === 'year_asc') return (Number(a.year) || 9999) - (Number(b.year) || 9999);
+        if (sortBy === 'size_desc') return (Number(b.size_bytes) || 0) - (Number(a.size_bytes) || 0);
+        if (sortBy === 'size_asc') return (Number(a.size_bytes) || 0) - (Number(b.size_bytes) || 0);
+        return 0;
+      });
+      return filtered;
+    }
+
+    function renderDiscovered() {
+      const results = (latestStatus && latestStatus.last_results) || [];
+      const statusFilter = document.getElementById('status-filter')?.value || 'all';
       const el = document.getElementById('discovered-container');
+      const pillsEl = document.getElementById('status-pills-bar');
       const prevScrolls = {};
       el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
         prevScrolls[s.getAttribute('data-inst')] = s.scrollTop;
@@ -1064,8 +1147,35 @@ UI_HTML = """<!DOCTYPE html>
 
       if (!results.length) {
         document.getElementById('search-count').textContent = '';
+        if (pillsEl) pillsEl.innerHTML = '';
         el.innerHTML = '<div class="empty">No scan results yet. Add a connection or click Dry Run Scan.</div>';
         return;
+      }
+
+      // Compute quick status counts across currently selected Arr & Library filters
+      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, skipped: 0, already_in_arr: 0 };
+      for (const r of results) {
+        if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
+        for (const it of (r.items || [])) {
+          if (activeLibraryFilter !== 'all' && (it.library || r.instance) !== activeLibraryFilter) continue;
+          counts.all++;
+          if (it.status === 'would_import') { counts.would_import++; counts.missing++; }
+          if (it.status === 'skipped') { counts.skipped++; counts.missing++; }
+          if (it.status === 'already_in_arr') counts.already_in_arr++;
+          if (it.match_confidence === 'title_only') counts.verify++;
+        }
+      }
+      if (pillsEl) {
+        const pillDef = [
+          ['all', `All (${counts.all})`],
+          ['missing', `Not in Arr (${counts.missing})`],
+          ['would_import', `Ready to Import (${counts.would_import})`],
+          ['skipped', `Needs Match (${counts.skipped})`],
+          ['verify', `Verify (${counts.verify})`],
+          ['already_in_arr', `Already in Arr (${counts.already_in_arr})`],
+        ];
+        pillsEl.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">Status:</span>' +
+          pillDef.map(([k, lbl]) => `<button class="filter-btn ${statusFilter === k ? 'active' : ''}" onclick="setStatusFilter('${k}')">${lbl}</button>`).join('');
       }
 
       let totalMatched = 0, totalItems = 0, html = '';
@@ -1073,23 +1183,11 @@ UI_HTML = """<!DOCTYPE html>
         if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
         const items = r.items || [];
         totalItems += items.length;
-        const filtered = items.filter(it => {
-          if (statusFilter === 'verify') {
-            if (it.match_confidence !== 'title_only') return false;
-          } else if (statusFilter !== 'all' && it.status !== statusFilter) {
-            return false;
-          }
-          if (activeLibraryFilter !== 'all' && (it.library || r.instance) !== activeLibraryFilter) return false;
-          if (!query) return true;
-          const hay = [
-            r.instance, r.arr_type, it.library, it.title, it.folder_name, it.arr_path,
-            it.root_folder, it.external_id, it.year, it.quality, it.size_human, ...(it.tags || [])
-          ].join(' ').toLowerCase();
-          return hay.includes(query);
-        });
+        const filtered = getFilteredItemsForResult(r);
         totalMatched += filtered.length;
 
         const readyCount = items.filter(i => i.status === 'would_import').length;
+        const filteredReadyCount = filtered.filter(i => i.status === 'would_import').length;
         const selSet = selectedMap[r.instance] || new Set();
         const badge = r.arr_type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
         const modeLabel = r.mode === 'direct_import' ? 'Direct Import (0 extra roots)' : 'Register Subfolder Roots';
@@ -1097,7 +1195,8 @@ UI_HTML = """<!DOCTYPE html>
         html += `<div class="panel">
           <div class="panel-header">
             <div class="panel-title">${badge} ${esc(r.instance)} <span style="color:var(--muted);font-weight:400;font-size:12px;">${modeLabel}</span></div>
-            <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);">
+            <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap;">
+              ${filteredReadyCount > 0 ? `<button class="sm primary" onclick="selectFilteredForInstance('${esc(r.instance)}')">Select Filtered (${filteredReadyCount})</button>` : ''}
               ${readyCount > 0 ? `
                 <button class="sm" onclick="selectAllForInstance('${esc(r.instance)}', true)">Select All (${readyCount})</button>
                 <button class="sm" onclick="selectAllForInstance('${esc(r.instance)}', false)">None</button>
@@ -1180,7 +1279,7 @@ UI_HTML = """<!DOCTYPE html>
                   </tr>`;
                 }).join('')}
               </tbody>
-            </table></div>` : '<div class="empty">No items match your current filter.</div>'}
+            </table></div>` : `<div class="empty">No items in <strong>${esc(r.instance)}</strong> match your active filter${activeLibraryFilter !== 'all' ? ' (Library: <strong>' + esc(activeLibraryFilter) + '</strong>)' : ''}. <button class="sm" style="margin-left:8px;" onclick="resetAllFilters()">Show All Items</button></div>`}
           </div>
         </div>`;
       }
