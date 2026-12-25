@@ -570,9 +570,18 @@ class ScannerRunner:
         else:
             checks.append({"level": "err", "text": f"Scan Path does not exist inside Recursivarr: {sp or '(blank)'}"})
 
-        # 2. Arr Path inside Arr Root Folder
+        # 2. Arr Path inside Arr Root Folder (and check for accidental duplicated suffix)
         if rf and ap and (ap == rf or ap.startswith(rf + "/")):
-            checks.append({"level": "ok", "text": f"Arr Path ({ap}) is inside Root Folder ({rf})"})
+            ap_parts = [p.lower() for p in ap.split("/") if p]
+            dup_suffix = False
+            for k in (1, 2, 3):
+                if len(ap_parts) >= 2 * k and ap_parts[-2 * k : -k] == ap_parts[-k:]:
+                    dup_suffix = True
+                    break
+            if dup_suffix:
+                checks.append({"level": "warn", "text": f"Arr Path looks like it has a duplicated folder suffix: {ap}"})
+            else:
+                checks.append({"level": "ok", "text": f"Arr Path ({ap}) is inside Root Folder ({rf})"})
         else:
             checks.append({"level": "err", "text": f"Arr Path ({ap or '(blank)'}) is NOT inside Root Folder ({rf or '(blank)'})"})
 
@@ -591,14 +600,34 @@ class ScannerRunner:
                     "level": "err",
                     "text": f"Root Folder '{rf}' is NOT registered in {label} (registered: {', '.join(arr_roots)})",
                 })
-                # Suggest matching Arr root + Arr path based on scan_path's first segment (e.g. /tv/live action -> /data/media/tv/live action)
+                # Suggest matching Arr root + Arr path without duplicating overlapping suffixes
                 sp_parts = [p for p in sp.split("/") if p]
                 if sp_parts:
-                    first_seg = sp_parts[0].lower()
-                    match_root = next((r for r in arr_roots if r.rstrip("/").split("/")[-1].lower() == first_seg), arr_roots[0])
-                    suggested_root = match_root
-                    rest = "/".join(sp_parts[1:])
-                    suggested_arr_path = f"{match_root}/{rest}" if rest else match_root
+                    sp_low = [p.lower() for p in sp_parts]
+                    best_root = ""
+                    best_arr_path = ""
+                    best_overlap = 0
+                    for r in arr_roots:
+                        r_parts = [p for p in r.split("/") if p]
+                        r_low = [p.lower() for p in r_parts]
+                        # Find longest overlap where r_low ends with a prefix of sp_low
+                        max_k = min(len(r_low), len(sp_low))
+                        overlap = 0
+                        for k in range(max_k, 0, -1):
+                            if r_low[-k:] == sp_low[:k]:
+                                overlap = k
+                                break
+                        if overlap > best_overlap:
+                            best_overlap = overlap
+                            best_root = r
+                            rem = sp_parts[overlap:]
+                            best_arr_path = f"{r}/{'/'.join(rem)}" if rem else r
+                    if not best_root:
+                        best_root = arr_roots[0]
+                        rem = sp_parts[1:]
+                        best_arr_path = f"{best_root}/{'/'.join(rem)}" if rem else best_root
+                    suggested_root = best_root
+                    suggested_arr_path = best_arr_path
             else:
                 checks.append({"level": "warn", "text": f"No root folders registered in {label} yet"})
 
