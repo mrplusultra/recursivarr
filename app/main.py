@@ -225,6 +225,18 @@ class ScannerRunner:
         self.next_run_at: str | None = None
         self.last_results: list[dict[str, Any]] = []
         self.is_scanning: bool = False
+        self.activity_log: list[dict[str, str]] = []
+
+    def _log_event(self, level: str, message: str) -> None:
+        self.activity_log.append(
+            {
+                "at": datetime.now(timezone.utc).isoformat(),
+                "level": level,
+                "message": message,
+            }
+        )
+        if len(self.activity_log) > 30:
+            self.activity_log = self.activity_log[-30:]
 
     def run_once(
         self,
@@ -239,6 +251,10 @@ class ScannerRunner:
 
         effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
         self.is_scanning = True
+        self._log_event(
+            "info",
+            f"Started {'Dry Run' if effective_dry_run else 'Live'} scan across {len(self.config.instances)} app(s).",
+        )
         results: list[dict[str, Any]] = []
         try:
             for instance in list(self.config.instances):
@@ -253,9 +269,24 @@ class ScannerRunner:
                         selected_paths=sel,
                         ignored_paths=set(self.config.ignored_paths),
                     )
-                    results.append(summary.to_dict())
+                    res_dict = summary.to_dict()
+                    results.append(res_dict)
+                    if res_dict.get("errors"):
+                        self._log_event(
+                            "error",
+                            f"[{instance.name}] Finished with {len(res_dict['errors'])} error(s): {res_dict['errors'][0]}",
+                        )
+                    else:
+                        self._log_event(
+                            "ok",
+                            f"[{instance.name}] Found {res_dict.get('discovered_media', 0)} item(s) "
+                            f"({len(res_dict.get('imported_media', []))} ready/imported, "
+                            f"{len(res_dict.get('already_in_arr', []))} already in Arr, "
+                            f"{len(res_dict.get('skipped_media', []))} skipped).",
+                        )
                 except Exception as exc:
                     logger.exception("[%s] Scan failed: %s", instance.name, exc)
+                    self._log_event("error", f"[{instance.name}] Scan failed: {exc}")
                     results.append(
                         {
                             "instance": instance.name,
@@ -588,6 +619,7 @@ class ScannerRunner:
             "last_run_at": self.last_run_at,
             "next_run_at": self.next_run_at,
             "last_results": self.last_results,
+            "activity_log": list(reversed(self.activity_log[-20:])),
         }
 
     def run_forever(self) -> None:

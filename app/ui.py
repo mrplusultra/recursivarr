@@ -287,6 +287,8 @@ UI_HTML = """<!DOCTYPE html>
       <div id="scan-live-indicator"></div>
     </div>
 
+    <div id="scan-outcome-banner"></div>
+
     <div id="onboarding-wizard"></div>
 
     <div class="grid-stats" id="kpi-strip">
@@ -578,6 +580,15 @@ UI_HTML = """<!DOCTYPE html>
             <button type="button" class="primary sm" onclick="addIgnoredPath()">Add to Ignore List</button>
           </div>
           <div id="ignored-list"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Recent Scan Activity Log</div>
+          <span style="font-size:12px;color:var(--muted);">Latest 20 events</span>
+        </div>
+        <div class="panel-body">
+          <div id="activity-log-list"><div class="empty">No scan events yet.</div></div>
         </div>
       </div>
     </section>
@@ -1084,7 +1095,10 @@ UI_HTML = """<!DOCTYPE html>
               ${p.quality_profile ? `<span class="chip">${esc(p.quality_profile)}</span> ` : ''}
               ${(p.tags || []).length ? renderTags(p.tags) : ''}
             </td>
-            <td>${(inst.paths || []).length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}</td>
+            <td style="white-space:nowrap;">
+              <button class="sm" onclick='editLibrary(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))})'>Edit</button>
+              ${(inst.paths || []).length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}
+            </td>
           </tr>`).join('')}
         </tbody>
       </table>`;
@@ -1252,6 +1266,17 @@ UI_HTML = """<!DOCTYPE html>
       } else {
         fb.innerHTML = `<div class="notice err">Error: ${esc(data.error)}</div>`;
       }
+    }
+
+    function editLibrary(instName, p) {
+      document.getElementById('lib-name').value = p.library || '';
+      document.getElementById('lib-instance').value = instName;
+      document.getElementById('lib-scan-path').value = p.scan_path || '';
+      document.getElementById('lib-root-folder').value = p.root_folder || '';
+      document.getElementById('lib-profile').value = p.quality_profile || '';
+      document.getElementById('lib-tags').value = (p.tags || []).join(', ');
+      document.getElementById('lib-feedback').innerHTML = `<div class="notice">Editing library <strong>${esc(p.library || p.scan_path)}</strong>. Update fields (e.g. Arr Root Folder) and click <strong>Add Library Path &amp; Dry Run</strong> to save.</div>`;
+      document.getElementById('lib-name').focus();
     }
 
     async function removeLibrary(instName, scanPath) {
@@ -1834,16 +1859,67 @@ UI_HTML = """<!DOCTYPE html>
       `;
     }
 
+    function renderScanOutcomeBanner(status) {
+      const el = document.getElementById('scan-outcome-banner');
+      if (!el) return;
+      const results = status.last_results || [];
+      if (status.scanning) {
+        el.innerHTML = `<div class="notice" style="display:flex;justify-content:space-between;align-items:center;">
+          <span><strong>Scanning in progress...</strong> Checking your configured libraries against Radarr &amp; Sonarr.</span>
+          <span class="pill accent">Running</span>
+        </div>`;
+        return;
+      }
+      if (!results.length) { el.innerHTML = ''; return; }
+      const allErrors = results.flatMap(r => (r.errors || []).map(e => `[${r.instance}] ${e}`));
+      const totalMedia = results.reduce((a, r) => a + (r.discovered_media || 0), 0);
+      const totalReady = results.reduce((a, r) => a + (r.imported_media || []).length, 0);
+      const totalInArr = results.reduce((a, r) => a + (r.already_in_arr || []).length, 0);
+      if (allErrors.length) {
+        el.innerHTML = `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div><strong>Scan reported ${allErrors.length} error(s):</strong> ${esc(allErrors[0])}${allErrors.length > 1 ? ` (+${allErrors.length - 1} more)` : ''}</div>
+          <button class="sm" onclick="switchTab('settings', document.querySelector('[data-tab=settings]'))">View Log</button>
+        </div>`;
+      } else {
+        const modeText = results.every(r => r.dry_run) ? 'Dry Run succeeded' : 'Live Scan succeeded';
+        el.innerHTML = `<div class="notice ok" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div><strong>${modeText}</strong> (${fmtTime(status.last_run_at)}): found <strong>${totalMedia}</strong> media folder(s) — <strong>${totalReady}</strong> ready/imported, <strong>${totalInArr}</strong> already in Arr, <strong>0</strong> errors.</div>
+          <button class="sm" onclick="switchTab('discovered', document.querySelector('[data-tab=discovered]'))">View Results &rarr;</button>
+        </div>`;
+      }
+    }
+
+    function renderActivityLog(status) {
+      const el = document.getElementById('activity-log-list');
+      if (!el) return;
+      const logs = status.activity_log || [];
+      if (!logs.length) { el.innerHTML = '<div class="empty">No scan events yet.</div>'; return; }
+      el.innerHTML = `<table>
+        <thead><tr><th style="width:120px;">Time</th><th style="width:80px;">Status</th><th>Event</th></tr></thead>
+        <tbody>
+          ${logs.map(l => `<tr>
+            <td style="font-size:12px;color:var(--muted);">${fmtTime(l.at)}</td>
+            <td><span class="pill ${l.level === 'error' ? 'red' : (l.level === 'ok' ? 'green' : 'accent')}">${esc(l.level.toUpperCase())}</span></td>
+            <td style="font-size:12px;">${esc(l.message)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    }
+
     function startPolling() {
       if (pollTimer) clearInterval(pollTimer);
+      let ticks = 0;
+      const prevRunAt = latestStatus ? latestStatus.last_run_at : null;
       refreshStatus();
       pollTimer = setInterval(async () => {
+        ticks++;
         await refreshStatus();
-        if (latestStatus && !latestStatus.scanning) {
+        const finished = latestStatus && !latestStatus.scanning && (latestStatus.last_run_at !== prevRunAt || ticks >= 6);
+        if (finished) {
           clearInterval(pollTimer);
           pollTimer = null;
         }
-      }, 450);
+      }, 500);
     }
 
     async function refreshStatus() {
@@ -1882,6 +1958,8 @@ UI_HTML = """<!DOCTYPE html>
       renderArrPreview('sonarr', 'sonarr-preview-container');
       renderConnections(configs);
       renderSettings(latestStatus);
+      renderScanOutcomeBanner(latestStatus);
+      renderActivityLog(latestStatus);
     }
 
     function onWizRootSelect() {
