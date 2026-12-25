@@ -1074,50 +1074,61 @@ UI_HTML = """<!DOCTYPE html>
         libsEl.innerHTML = '<div class="empty">No libraries configured yet.</div>';
         return;
       }
-      const opts = configs.map(c => `<option value="${esc(c.name)}">${esc(c.name)} (${esc(c.type)})</option>`).join('');
+      const opts = configs.map(c => {
+        const label = c.name.toLowerCase() === c.type.toLowerCase() ? `${c.type.toUpperCase()}` : `${c.name} (${c.type})`;
+        return `<option value="${esc(c.name)}">${esc(label)}</option>`;
+      }).join('');
       manSel.innerHTML = opts;
       libSel.innerHTML = opts;
 
-      const libRows = [];
-      for (const c of configs) {
-        for (const p of (c.paths || [])) {
-          libRows.push({inst: c, p});
-        }
-      }
-      libsEl.innerHTML = `<table>
-        <thead><tr><th>Library</th><th>App</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
-        <tbody>
-          ${libRows.map(({inst, p}) => {
-            const effRoot = p.root_folder || p.arr_path || '';
-            const warn = getLibraryPathWarning(p.scan_path, effRoot);
-            return `<tr>
-            <td><strong>${esc(p.library || inst.name)}</strong></td>
-            <td>${inst.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'} ${esc(inst.name)}</td>
-            <td class="mono">${esc(p.scan_path)}</td>
-            <td class="mono">
-              ${esc(effRoot)}
-              ${warn ? `<div style="margin-top:4px;font-family:inherit;font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="pill ${warn.level === 'err' ? 'red' : 'amber'}">${esc(warn.msg)}</span>
-                <button class="sm" onclick='quickFixLibraryRoot(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))}, ${esc(JSON.stringify(warn.fix))})'>Fix &rarr; ${esc(warn.fix)}</button>
-              </div>` : ''}
-            </td>
-            <td style="font-size:12px;">
-              ${p.quality_profile ? `<span class="chip">${esc(p.quality_profile)}</span> ` : ''}
-              ${(p.tags || []).length ? renderTags(p.tags) : ''}
-            </td>
-            <td style="white-space:nowrap;">
-              <button class="sm" onclick='editLibrary(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))})'>Edit</button>
-              ${(inst.paths || []).length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}
-            </td>
-          </tr>`;
-          }).join('')}
-        </tbody>
-      </table>`;
+      const sortedConfigs = [...configs].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : (a.type === 'radarr' ? -1 : 1)));
+      libsEl.innerHTML = sortedConfigs.map(inst => {
+        const pill = inst.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
+        const showName = inst.name.toLowerCase() !== inst.type.toLowerCase() ? ` <strong>${esc(inst.name)}</strong>` : '';
+        const paths = inst.paths || [];
+        return `<div style="margin-bottom:16px;border:1px solid var(--border);border-radius:10px;overflow:hidden;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;background:var(--panel-2);border-bottom:1px solid var(--border);">
+            <div style="display:flex;align-items:center;gap:8px;">${pill}${showName} <span style="font-size:12px;color:var(--muted);">${inst.type === 'radarr' ? 'Movies' : 'TV Shows'} &middot; ${paths.length} librar${paths.length === 1 ? 'y' : 'ies'}</span></div>
+            <span class="mono" style="font-size:11px;color:var(--muted);">${esc(inst.url)}</span>
+          </div>
+          <table>
+            <thead><tr><th>Library</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
+            <tbody>
+              ${paths.map(p => {
+                const effRoot = p.root_folder || p.arr_path || '';
+                const warn = getLibraryPathWarning(p.scan_path, effRoot);
+                return `<tr>
+                  <td><strong>${esc(p.library || p.scan_path)}</strong></td>
+                  <td class="mono">${esc(p.scan_path)}</td>
+                  <td class="mono">
+                    ${esc(effRoot)}
+                    ${warn ? `<div style="margin-top:4px;font-family:inherit;font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="pill ${warn.level === 'err' ? 'red' : 'amber'}">${esc(warn.msg)}</span>
+                      <button class="sm" onclick='quickFixLibraryRoot(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))}, ${esc(JSON.stringify(warn.fix))})'>Fix &rarr; ${esc(warn.fix)}</button>
+                    </div>` : ''}
+                  </td>
+                  <td style="font-size:12px;">
+                    ${p.quality_profile ? `<span class="chip">${esc(p.quality_profile)}</span> ` : ''}
+                    ${(p.tags || []).length ? renderTags(p.tags) : '<span style="color:var(--muted);">—</span>'}
+                  </td>
+                  <td style="white-space:nowrap;">
+                    <button class="sm" onclick='editLibrary(${esc(JSON.stringify(inst.name))}, ${esc(JSON.stringify(p))})'>Edit</button>
+                    ${paths.length > 1 ? `<button class="sm danger" onclick="removeLibrary('${esc(inst.name)}', '${esc(p.scan_path)}')">Remove</button>` : ''}
+                  </td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      }).join('');
       el.innerHTML = `<table>
         <thead><tr><th>Instance</th><th>URL</th><th>Scan Paths</th><th>Tagging</th><th>Actions</th></tr></thead>
         <tbody>
-          ${configs.map(c => `<tr>
-            <td>${c.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>'} <strong>${esc(c.name)}</strong></td>
+          ${sortedConfigs.map(c => {
+            const pill = c.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
+            const extraName = c.name.toLowerCase() !== c.type.toLowerCase() ? ` <strong>${esc(c.name)}</strong>` : '';
+            return `<tr>
+            <td>${pill}${extraName}</td>
             <td class="mono">${esc(c.url)}</td>
             <td class="mono">${(c.paths || []).map(p => p.scan_path === p.arr_path ? p.scan_path : `${p.scan_path} -> ${p.arr_path}`).map(esc).join('<br/>')}</td>
             <td style="font-size:12px;">
@@ -1129,7 +1140,8 @@ UI_HTML = """<!DOCTYPE html>
               <button class="sm" onclick='editInstance(${JSON.stringify(c)})'>Edit</button>
               <button class="sm danger" onclick="deleteInstance('${esc(c.name)}')">Remove</button>
             </td>
-          </tr>`).join('')}
+          </tr>`;
+          }).join('')}
         </tbody>
       </table>`;
     }
@@ -1285,8 +1297,8 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     function getLibraryPathWarning(scanPath, rootFolder) {
-      const sp = String(scanPath || '').trim().replace(/\/+$/, '');
-      const rf = String(rootFolder || '').trim().replace(/\/+$/, '');
+      const sp = String(scanPath || '').trim().replace(/\\/+$/, '');
+      const rf = String(rootFolder || '').trim().replace(/\\/+$/, '');
       if (!sp || !rf) return null;
       const top = getTopLevelRoot(sp);
       if (sp !== rf && !sp.startsWith(rf + '/')) {
