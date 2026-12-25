@@ -355,6 +355,7 @@ def sync_instance(
     selected_paths: set[str] | None = None,
     library_filter: str | None = None,
     ignored_paths: set[str] | None = None,
+    progress_cb: Any = None,
 ) -> SyncSummary:
     summary = SyncSummary(
         instance=instance.name,
@@ -430,6 +431,7 @@ def sync_instance(
             ignored_paths=ignored_paths,
             dry_run=dry_run,
             summary=summary,
+            progress_cb=progress_cb,
         )
 
     # Refresh final root list for status reporting
@@ -467,6 +469,7 @@ def _sync_single_path(
     ignored_paths: set[str] | None,
     dry_run: bool,
     summary: SyncSummary,
+    progress_cb: Any = None,
 ) -> None:
     logger.info(
         "[%s] Scanning %s -> %s",
@@ -474,6 +477,16 @@ def _sync_single_path(
         mapping.scan_path,
         mapping.arr_path,
     )
+    if progress_cb:
+        progress_cb({
+            "instance": instance.name,
+            "library": mapping.library or instance.name,
+            "phase": "walking",
+            "current": 0,
+            "total": 0,
+            "item": mapping.scan_path,
+            "log": f"[{instance.name}] Walking {mapping.scan_path}...",
+        })
 
     scan = scan_library(
         scan_path=mapping.scan_path,
@@ -535,6 +548,7 @@ def _sync_single_path(
             ignored_paths=ignored_paths,
             dry_run=dry_run,
             summary=summary,
+            progress_cb=progress_cb,
         )
     else:
         discovered_arr_roots: set[str] = set()
@@ -639,10 +653,23 @@ def _auto_import_media(
     ignored_paths: set[str] | None,
     dry_run: bool,
     summary: SyncSummary,
+    progress_cb: Any = None,
 ) -> None:
     id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
     arr_base = normalize_arr_path(mapping.arr_path)
     library_label = mapping.library or instance.name
+    total_dirs = sum(len(v) for v in media_folders.values())
+    done_dirs = 0
+    if progress_cb:
+        progress_cb({
+            "instance": instance.name,
+            "library": library_label,
+            "phase": "matching",
+            "current": 0,
+            "total": total_dirs,
+            "item": mapping.scan_path,
+            "log": f"[{instance.name}] Found {total_dirs} folder(s) in {library_label} ({mapping.scan_path}); matching...",
+        })
 
     for local_root, local_media_dirs in media_folders.items():
         arr_root = (
@@ -651,12 +678,22 @@ def _auto_import_media(
             else normalize_arr_path(to_arr_path(local_root, scan_base_resolved, mapping.arr_path))
         )
         for local_media_dir in local_media_dirs:
+            done_dirs += 1
             arr_media_path = normalize_arr_path(
                 to_arr_path(local_media_dir, scan_base_resolved, mapping.arr_path)
             )
             if ignored_paths and arr_media_path in ignored_paths:
                 continue
             folder_name = posixpath.basename(arr_media_path)
+            if progress_cb:
+                progress_cb({
+                    "instance": instance.name,
+                    "library": library_label,
+                    "phase": "matching",
+                    "current": done_dirs,
+                    "total": total_dirs,
+                    "item": folder_name,
+                })
             depth = _nesting_depth(arr_media_path, arr_root)
             item_tags = collect_item_tags(
                 local_media_dir, scan_base_resolved, instance, extra_tags=mapping.tags

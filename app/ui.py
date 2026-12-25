@@ -2133,9 +2133,19 @@ UI_HTML = """<!DOCTYPE html>
       if (!el) return;
       const results = status.last_results || [];
       if (status.scanning) {
-        el.innerHTML = `<div class="notice" style="display:flex;justify-content:space-between;align-items:center;">
-          <span><strong>Scanning in progress...</strong> Checking your configured libraries against Radarr &amp; Sonarr.</span>
-          <span class="pill accent">Running</span>
+        const sp = status.scan_progress || {};
+        const pct = sp.total > 0 ? Math.min(100, Math.round((sp.current / sp.total) * 100)) : 0;
+        const detail = sp.phase === 'matching' && sp.total > 0
+          ? `[${esc(sp.instance || '')}] ${esc(sp.library || '')}: matching <strong>${sp.current} / ${sp.total}</strong> (${pct}%) &mdash; <span class="mono">${esc(sp.item || '')}</span>`
+          : (sp.phase === 'walking'
+              ? `[${esc(sp.instance || '')}] Walking <span class="mono">${esc(sp.item || '')}</span>...`
+              : 'Checking your configured libraries against Radarr &amp; Sonarr...');
+        el.innerHTML = `<div class="notice">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <span><strong>Scanning in progress...</strong> ${detail}</span>
+            <span class="pill accent">${sp.total > 0 ? pct + '%' : 'Running'}</span>
+          </div>
+          ${sp.total > 0 ? `<div style="margin-top:8px;height:6px;background:var(--panel);border-radius:999px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:var(--accent);transition:width 0.25s ease;"></div></div>` : ''}
         </div>`;
         return;
       }
@@ -2229,6 +2239,9 @@ UI_HTML = """<!DOCTYPE html>
       renderSettings(latestStatus);
       renderScanOutcomeBanner(latestStatus);
       renderActivityLog(latestStatus);
+      if (latestStatus.scanning && !pollTimer) {
+        startPolling();
+      }
     }
 
     function onWizRootSelect() {

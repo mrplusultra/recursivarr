@@ -225,6 +225,7 @@ class ScannerRunner:
         self.next_run_at: str | None = None
         self.last_results: list[dict[str, Any]] = []
         self.is_scanning: bool = False
+        self.scan_progress: dict[str, Any] | None = None
         self.activity_log: list[dict[str, str]] = []
 
     def _log_event(self, level: str, message: str) -> None:
@@ -251,10 +252,24 @@ class ScannerRunner:
 
         effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
         self.is_scanning = True
+        self.scan_progress = {"phase": "starting", "current": 0, "total": 0, "item": "", "instance": "", "library": ""}
         self._log_event(
             "info",
             f"Started {'Dry Run' if effective_dry_run else 'Live'} scan across {len(self.config.instances)} app(s).",
         )
+
+        def _on_progress(info: dict[str, Any]) -> None:
+            self.scan_progress = {
+                "instance": info.get("instance", ""),
+                "library": info.get("library", ""),
+                "phase": info.get("phase", ""),
+                "current": int(info.get("current", 0)),
+                "total": int(info.get("total", 0)),
+                "item": str(info.get("item", "")),
+            }
+            if info.get("log"):
+                self._log_event("info", str(info["log"]))
+
         results: list[dict[str, Any]] = []
         try:
             for instance in list(self.config.instances):
@@ -268,6 +283,7 @@ class ScannerRunner:
                         request_timeout=self.config.request_timeout,
                         selected_paths=sel,
                         ignored_paths=set(self.config.ignored_paths),
+                        progress_cb=_on_progress,
                     )
                     res_dict = summary.to_dict()
                     results.append(res_dict)
@@ -302,6 +318,7 @@ class ScannerRunner:
             return results
         finally:
             self.is_scanning = False
+            self.scan_progress = None
             self._lock.release()
 
     def upsert_instance(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
@@ -641,6 +658,7 @@ class ScannerRunner:
             "last_run_at": self.last_run_at,
             "next_run_at": self.next_run_at,
             "last_results": self.last_results,
+            "scan_progress": self.scan_progress,
             "activity_log": list(reversed(self.activity_log[-20:])),
         }
 
