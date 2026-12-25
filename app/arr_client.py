@@ -238,6 +238,26 @@ class ArrClient:
             params={"deleteFiles": "false", "addImportListExclusion": "false"},
         )
 
+    def update_media_path(
+        self,
+        item: dict[str, Any],
+        new_path: str,
+        new_root_folder: str | None = None,
+    ) -> dict[str, Any]:
+        """Update a movie/series path in Radarr/Sonarr without moving files on disk."""
+        endpoint = "movie" if self.arr_type == "radarr" else "series"
+        media_id = item["id"]
+        payload = dict(item)
+        payload["path"] = new_path
+        if new_root_folder:
+            payload["rootFolderPath"] = new_root_folder
+        return self._request(
+            "PUT",
+            f"{endpoint}/{media_id}",
+            params={"moveFiles": "false"},
+            json_body=payload,
+        )
+
     def get_rename_preview(self, media_id: int) -> list[dict[str, Any]]:
         """Preview native Radarr/Sonarr file renames using the user's configured Arr naming rules."""
         param_key = "movieId" if self.arr_type == "radarr" else "seriesId"

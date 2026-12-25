@@ -807,6 +807,44 @@ UI_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- BULK FIX ARR PATHS MODAL -->
+  <div class="modal-backdrop" id="rewrite-paths-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span id="rw-title">Bulk Fix Arr Paths</span>
+        <button class="sm" onclick="closeModal('rewrite-paths-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="rw-instance" />
+        <div class="notice" style="margin-bottom:10px;">
+          Updates saved paths inside Radarr/Sonarr with <code>moveFiles=false</code>—<strong>no files are moved or touched on disk</strong>. Always preview first.
+        </div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="field">
+            <label>Old Path Prefix (in Arr)</label>
+            <input id="rw-old" type="text" placeholder="/tv" />
+          </div>
+          <div class="field">
+            <label>New Path Prefix (in Arr)</label>
+            <input id="rw-new" type="text" placeholder="/data/media/tv" />
+          </div>
+          <div class="field">
+            <label>Root Folder (optional)</label>
+            <input id="rw-root" type="text" placeholder="/data/media/tv" />
+          </div>
+        </div>
+        <div style="margin:8px 0 10px;">
+          <button type="button" class="sm primary" onclick="previewRewriteArrPaths()">Preview Matching Items</button>
+        </div>
+        <div id="rw-body"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('rewrite-paths-modal')">Close</button>
+        <button class="primary" id="rw-apply-btn" style="display:none;" onclick="applyRewriteArrPaths()">Update Paths in Arr (No Files Moved)</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SPLIT MULTI-MOVIE COLLECTION MODAL -->
   <div class="modal-backdrop" id="split-modal">
     <div class="modal wide">
@@ -1547,7 +1585,10 @@ UI_HTML = """<!DOCTYPE html>
         return `<div style="margin-bottom:16px;border:1px solid var(--border);border-radius:10px;overflow:hidden;">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;background:var(--panel-2);border-bottom:1px solid var(--border);">
             <div style="display:flex;align-items:center;gap:8px;">${pill}${showName} <span style="font-size:12px;color:var(--muted);">${inst.type === 'radarr' ? 'Movies' : 'TV Shows'} &middot; ${paths.length} librar${paths.length === 1 ? 'y' : 'ies'}</span></div>
-            <a href="${esc(inst.url)}" target="_blank" rel="noopener" class="mono" style="font-size:11px;color:var(--accent);text-decoration:none;">${esc(inst.url)} &#8599;</a>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button type="button" class="sm" onclick="openRewritePathsModal('${esc(inst.name)}', '${esc(inst.type)}', '${esc((paths[0] && paths[0].root_folder) || '')}')">Bulk Fix Paths</button>
+              <a href="${esc(inst.url)}" target="_blank" rel="noopener" class="mono" style="font-size:11px;color:var(--accent);text-decoration:none;">${esc(inst.url)} &#8599;</a>
+            </div>
           </div>
           <table>
             <thead><tr><th>Library</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
@@ -1935,6 +1976,105 @@ UI_HTML = """<!DOCTYPE html>
       document.getElementById('edit-lib-arr').value = arrPath || '';
       checkEditLibPathWarning();
       verifyEditLibrary();
+    }
+
+    let rwPreviewCount = 0;
+
+    function openRewritePathsModal(instName, instType, defaultRoot) {
+      document.getElementById('rw-instance').value = instName;
+      document.getElementById('rw-title').textContent = `Bulk Fix Arr Paths (${instName.toUpperCase()})`;
+      const defOld = instType === 'sonarr' ? '/tv' : '/movies';
+      const defNew = (defaultRoot && defaultRoot !== defOld) ? defaultRoot : (instType === 'sonarr' ? '/data/media/tv' : '/data/media/movies');
+      document.getElementById('rw-old').value = defOld;
+      document.getElementById('rw-new').value = defNew;
+      document.getElementById('rw-root').value = defNew;
+      document.getElementById('rw-body').innerHTML = '';
+      document.getElementById('rw-apply-btn').style.display = 'none';
+      rwPreviewCount = 0;
+      openModal('rewrite-paths-modal');
+    }
+
+    async function previewRewriteArrPaths() {
+      const box = document.getElementById('rw-body');
+      const btn = document.getElementById('rw-apply-btn');
+      btn.style.display = 'none';
+      box.innerHTML = '<div class="notice">Loading items from Arr...</div>';
+      try {
+        const resp = await fetch('/api/rewrite-arr-paths', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            instance: document.getElementById('rw-instance').value,
+            old_prefix: document.getElementById('rw-old').value.trim(),
+            new_prefix: document.getElementById('rw-new').value.trim(),
+            new_root_folder: document.getElementById('rw-root').value.trim(),
+            dry_run: true,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          box.innerHTML = `<div class="notice err">${esc(data.error || 'Preview failed')}</div>`;
+          return;
+        }
+        rwPreviewCount = data.count || 0;
+        if (!rwPreviewCount) {
+          box.innerHTML = '<div class="notice ok">No items found matching that Old Path Prefix—everything looks clean!</div>';
+          return;
+        }
+        const rows = (data.changes || []).map(c => `
+          <tr>
+            <td><strong>${esc(c.title)}</strong></td>
+            <td class="mono" style="font-size:11px;color:var(--err);word-break:break-all;">${esc(c.from)}</td>
+            <td class="mono" style="font-size:11px;color:var(--ok);word-break:break-all;">${esc(c.to)}</td>
+          </tr>`).join('');
+        box.innerHTML = `<div class="notice">Found <strong>${rwPreviewCount}</strong> item(s) to update (no files will be moved on disk):</div>
+          <div style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;margin-top:8px;">
+            <table>
+              <thead><tr><th>Title</th><th>Current Path in Arr</th><th>New Path in Arr</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>`;
+        btn.textContent = `Update ${rwPreviewCount} Path(s) in Arr (No Files Moved)`;
+        btn.style.display = 'inline-block';
+      } catch (e) {
+        box.innerHTML = `<div class="notice err">Error: ${esc(String(e))}</div>`;
+      }
+    }
+
+    async function applyRewriteArrPaths() {
+      if (!rwPreviewCount) return;
+      if (!confirm(`Update ${rwPreviewCount} item path(s) in Arr (moveFiles=false, no files moved on disk)?`)) return;
+      const box = document.getElementById('rw-body');
+      const btn = document.getElementById('rw-apply-btn');
+      btn.disabled = true;
+      box.innerHTML = `<div class="notice">Updating ${rwPreviewCount} item(s) in Arr...</div>`;
+      try {
+        const resp = await fetch('/api/rewrite-arr-paths', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            instance: document.getElementById('rw-instance').value,
+            old_prefix: document.getElementById('rw-old').value.trim(),
+            new_prefix: document.getElementById('rw-new').value.trim(),
+            new_root_folder: document.getElementById('rw-root').value.trim(),
+            dry_run: false,
+          }),
+        });
+        const data = await resp.json();
+        btn.disabled = false;
+        btn.style.display = 'none';
+        if (!resp.ok || !data.ok) {
+          box.innerHTML = `<div class="notice err">${esc(data.error || 'Update failed')}</div>`;
+          return;
+        }
+        const errHtml = (data.errors || []).length
+          ? `<div class="notice err" style="margin-top:8px;">${data.errors.map(esc).join('<br/>')}</div>`
+          : '';
+        box.innerHTML = `<div class="notice ok">Updated <strong>${data.updated}</strong> of ${data.count} item(s) in Arr (no files moved). Refresh System &rarr; Status in Sonarr/Radarr to clear the missing root folder alert!</div>${errHtml}`;
+      } catch (e) {
+        btn.disabled = false;
+        box.innerHTML = `<div class="notice err">Error: ${esc(String(e))}</div>`;
+      }
     }
 
     async function saveEditLibrary() {

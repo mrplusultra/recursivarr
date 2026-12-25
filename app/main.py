@@ -655,6 +655,76 @@ class ScannerRunner:
             "instance_label": label,
         }
 
+    def rewrite_arr_paths(
+        self,
+        instance_name: str,
+        old_prefix: str,
+        new_prefix: str,
+        new_root_folder: str = "",
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        old_p = old_prefix.strip().rstrip("/")
+        new_p = new_prefix.strip().rstrip("/")
+        new_rf = new_root_folder.strip().rstrip("/")
+        if not old_p or not new_p:
+            raise ValueError("Both old_prefix and new_prefix are required")
+        if old_p == new_p:
+            raise ValueError("old_prefix and new_prefix must be different")
+
+        client = ArrClient(inst.url, inst.api_key, inst.type, timeout=self.config.request_timeout)
+        all_items = client.get_existing_media()
+        matches: list[tuple[dict[str, Any], str, str]] = []
+        for item in all_items:
+            cur = str(item.get("path", "")).rstrip("/")
+            if cur == old_p or cur.startswith(old_p + "/"):
+                updated_path = new_p + cur[len(old_p):]
+                matches.append((item, cur, updated_path))
+
+        changes = [
+            {
+                "id": item.get("id"),
+                "title": str(item.get("title", "")),
+                "from": old_path,
+                "to": new_path,
+            }
+            for item, old_path, new_path in matches
+        ]
+
+        if dry_run:
+            return {
+                "instance": inst.name,
+                "dry_run": True,
+                "count": len(changes),
+                "updated": 0,
+                "changes": changes,
+                "errors": [],
+            }
+
+        updated = 0
+        errors: list[str] = []
+        for item, old_path, new_path in matches:
+            try:
+                client.update_media_path(item, new_path, new_root_folder=new_rf or None)
+                updated += 1
+            except Exception as exc:
+                errors.append(f"{item.get('title', old_path)}: {exc}")
+
+        self._log_event(
+            "info",
+            f"[{inst.name}] Rewrote {updated}/{len(matches)} Arr path(s): {old_p} -> {new_p} (moveFiles=false)",
+        )
+        return {
+            "instance": inst.name,
+            "dry_run": False,
+            "count": len(changes),
+            "updated": updated,
+            "changes": changes,
+            "errors": errors,
+        }
+
     def add_library_path(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
         instance_name = str(data.get("instance", "")).strip()
         inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
@@ -1489,6 +1559,16 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                 elif parsed.path == "/api/verify-library":
                     data = self._read_json()
                     res = runner.verify_library(data)
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/rewrite-arr-paths":
+                    data = self._read_json()
+                    res = runner.rewrite_arr_paths(
+                        instance_name=str(data.get("instance", "")),
+                        old_prefix=str(data.get("old_prefix", "")),
+                        new_prefix=str(data.get("new_prefix", "")),
+                        new_root_folder=str(data.get("new_root_folder", "")),
+                        dry_run=bool(data.get("dry_run", True)),
+                    )
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/lookup":
                     data = self._read_json()
