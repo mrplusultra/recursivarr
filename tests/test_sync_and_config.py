@@ -693,14 +693,18 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     sp_prev = runner.split_movie_folder(str(bond), dry_run=True)
     assert sp_prev["movie_count"] == 2
     assert sp_prev["count"] == 3
-    sp_done = runner.split_movie_folder(str(bond), dry_run=False)
+    assert "Goldfinger (1964)" in sp_prev["subfolders"]
+    # Apply with custom edited folder + filename
+    custom = [
+        {"from": str(bond / "Dr. No (1962) 1080p BluRay.mkv"), "subfolder": "Dr. No (1962)", "filename": "Dr. No (1962).mkv"},
+        {"from": str(bond / "Dr. No (1962) 1080p BluRay.en.srt"), "subfolder": "Dr. No (1962)", "filename": "Dr. No (1962).en.srt"},
+        {"from": str(bond / "Goldfinger (1964) 1080p BluRay.mkv"), "subfolder": "Goldfinger (1964)", "filename": "Goldfinger (1964).mkv"},
+    ]
+    sp_done = runner.split_movie_folder(str(bond), dry_run=False, custom_actions=custom)
     assert sp_done["split"] is True
-    assert (bond / "Dr No (1962)" / "Dr. No (1962) 1080p BluRay.mkv").is_file() or any(
-        (bond / sub / "Dr. No (1962) 1080p BluRay.en.srt").is_file() for sub in sp_done["subfolders"]
-    )
-    assert any(
-        (bond / sub / "Goldfinger (1964) 1080p BluRay.mkv").is_file() for sub in sp_done["subfolders"]
-    )
+    assert (bond / "Dr. No (1962)" / "Dr. No (1962).mkv").is_file()
+    assert (bond / "Dr. No (1962)" / "Dr. No (1962).en.srt").is_file()
+    assert (bond / "Goldfinger (1964)" / "Goldfinger (1964).mkv").is_file()
 
 
 

@@ -920,10 +920,15 @@ class ScannerRunner:
             "command": command,
         }
 
-    def split_movie_folder(self, folder_path: str, dry_run: bool = True) -> dict[str, Any]:
+    def split_movie_folder(
+        self,
+        folder_path: str,
+        dry_run: bool = True,
+        custom_actions: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
         """Split loose movie files in a collection folder into per-movie subfolders (with matching subtitles/NFO)."""
         import re as _re
-        from app.sync import STACKED_PART_RE, _EDITION_NOISE_RE, _clean_lookup_term
+        from app.sync import STACKED_PART_RE, YEAR_RE, _EDITION_NOISE_RE, _clean_lookup_term, _detect_quality
 
         root = Path(folder_path.strip())
         if not root.exists() or not root.is_dir():
@@ -936,39 +941,88 @@ class ScannerRunner:
             if p.suffix.lower() in DEFAULT_VIDEO_EXTS and not is_sample_file(p.name)
         ]
 
-        def _subfolder_for_video(vpath: Path) -> str:
+        def _parse_video_meta(vpath: Path) -> tuple[str, str, str, str]:
             raw = STACKED_PART_RE.sub("", vpath.stem).strip()
             cleaned = _EDITION_NOISE_RE.sub("", raw).strip()
             cleaned = _clean_lookup_term(cleaned)
-            cleaned = _re.sub(r'[\\/:*?"<>|]+', " ", cleaned).strip(" -._")
-            return cleaned or vpath.stem
+            ym = YEAR_RE.search(cleaned)
+            year_str = (ym.group(1) or ym.group(2)) if ym else ""
+            title_part = YEAR_RE.sub("", cleaned) if ym else cleaned
+            title_part = _re.sub(r'[\\/:*?"<>|]+', " ", title_part).strip(" -._()")
+            title_part = " ".join(title_part.split()) or vpath.stem
+            quality = _detect_quality([vpath.name])
+            if quality == "Unknown":
+                quality = ""
+            sub_name = f"{title_part} ({year_str})" if year_str else title_part
+            return title_part, year_str, quality, sub_name
 
-        video_groups: list[tuple[Path, str]] = [(vf, _subfolder_for_video(vf)) for vf in video_files]
-        assigned: set[Path] = set()
         actions: list[dict[str, str]] = []
         subfolders_ordered: list[str] = []
         seen_subs: set[str] = set()
 
-        for vf, sub_name in video_groups:
-            if sub_name not in seen_subs:
-                seen_subs.add(sub_name)
-                subfolders_ordered.append(sub_name)
-            target_dir = root / sub_name
-            actions.append({"from": str(vf), "to": str(target_dir / vf.name), "subfolder": sub_name})
-            assigned.add(vf)
-            v_stem_lower = vf.stem.lower()
-            for sf in direct_files:
-                if sf in assigned or sf.suffix.lower() not in sidecar_exts:
+        if custom_actions:
+            for item in custom_actions:
+                src_p = Path(str(item.get("from", "")).strip())
+                sub_name = _re.sub(r'[\\/:*?"<>|]+', " ", str(item.get("subfolder", "")).strip()).strip(" .")
+                fname = _re.sub(r'[\\/:*?"<>|]+', " ", str(item.get("filename", "")).strip()).strip()
+                if not src_p.is_file() or src_p.parent.resolve() != root.resolve():
                     continue
-                if sf.stem.lower() == v_stem_lower or sf.stem.lower().startswith(v_stem_lower + "."):
-                    actions.append({"from": str(sf), "to": str(target_dir / sf.name), "subfolder": sub_name})
-                    assigned.add(sf)
+                if not sub_name or sub_name in (".", "..") or not fname or fname in (".", ".."):
+                    continue
+                if sub_name not in seen_subs:
+                    seen_subs.add(sub_name)
+                    subfolders_ordered.append(sub_name)
+                actions.append({
+                    "from": str(src_p),
+                    "to": str(root / sub_name / fname),
+                    "subfolder": sub_name,
+                    "filename": fname,
+                    "orig_filename": src_p.name,
+                })
+        else:
+            assigned: set[Path] = set()
+            for vf in video_files:
+                title_part, year_str, quality, sub_name = _parse_video_meta(vf)
+                if sub_name not in seen_subs:
+                    seen_subs.add(sub_name)
+                    subfolders_ordered.append(sub_name)
+                target_dir = root / sub_name
+                actions.append({
+                    "from": str(vf),
+                    "to": str(target_dir / vf.name),
+                    "subfolder": sub_name,
+                    "filename": vf.name,
+                    "orig_filename": vf.name,
+                    "title": title_part,
+                    "year": year_str,
+                    "quality": quality,
+                    "suffix": vf.suffix,
+                })
+                assigned.add(vf)
+                v_stem_lower = vf.stem.lower()
+                for sf in direct_files:
+                    if sf in assigned or sf.suffix.lower() not in sidecar_exts:
+                        continue
+                    if sf.stem.lower() == v_stem_lower or sf.stem.lower().startswith(v_stem_lower + "."):
+                        sidecar_suffix = sf.name[len(vf.stem):]
+                        actions.append({
+                            "from": str(sf),
+                            "to": str(target_dir / sf.name),
+                            "subfolder": sub_name,
+                            "filename": sf.name,
+                            "orig_filename": sf.name,
+                            "title": title_part,
+                            "year": year_str,
+                            "quality": quality,
+                            "suffix": sidecar_suffix,
+                        })
+                        assigned.add(sf)
 
         shell_lines: list[str] = []
         for sub_name in subfolders_ordered:
             shell_lines.append(f'mkdir -p "{root / sub_name}"')
         for act in actions:
-            shell_lines.append(f'mv -n "{act["from"]}" "{Path(act["to"]).parent}/"')
+            shell_lines.append(f'mv -n "{act["from"]}" "{act["to"]}"')
 
         writable = os.access(root, os.W_OK)
         command = "\n".join(shell_lines)
@@ -977,6 +1031,7 @@ class ScannerRunner:
                 "split": False,
                 "dry_run": True,
                 "read_only": not writable,
+                "root": str(root),
                 "movie_count": len(subfolders_ordered),
                 "count": len(actions),
                 "subfolders": subfolders_ordered,
@@ -988,6 +1043,7 @@ class ScannerRunner:
                 "split": False,
                 "dry_run": False,
                 "read_only": True,
+                "root": str(root),
                 "movie_count": len(subfolders_ordered),
                 "count": len(actions),
                 "subfolders": subfolders_ordered,
@@ -1010,6 +1066,7 @@ class ScannerRunner:
             "split": True,
             "dry_run": False,
             "read_only": False,
+            "root": str(root),
             "movie_count": len(subfolders_ordered),
             "count": moved_count,
             "subfolders": subfolders_ordered,
@@ -1317,6 +1374,7 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                     res = runner.split_movie_folder(
                         folder_path=str(data.get("folder_path", "")),
                         dry_run=bool(data.get("dry_run", True)),
+                        custom_actions=data.get("custom_actions"),
                     )
                     if res.get("split"):
                         runner.trigger_scan()

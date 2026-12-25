@@ -2054,8 +2054,132 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     let spFolderPath = '';
+    let spState = null;
+
+    function formatSplitName(tpl, item) {
+      let out = tpl
+        .replace(/\\{Title\\}/gi, item.title || '')
+        .replace(/\\{Year\\}/gi, item.year || '')
+        .replace(/\\{Quality\\}/gi, item.quality || '');
+      // Clean empty brackets/parens when Year or Quality is missing
+      out = out.replace(/\\(\\s*\\)/g, '').replace(/\\[\\s*\\]/g, '').replace(/\\s{2,}/g, ' ').trim();
+      return out.replace(/[\\\\/:*?"<>|]+/g, ' ').replace(/\\s{2,}/g, ' ').trim() || item.subfolder;
+    }
+
+    function applyBulkSplitFormat() {
+      if (!spState) return;
+      const tpl = (document.getElementById('sp-tpl-input')?.value || '{Title} ({Year})').trim();
+      const renameFiles = !!document.getElementById('sp-rename-files')?.checked;
+      for (const act of spState.actions) {
+        const sub = formatSplitName(tpl, act);
+        act.subfolder = sub;
+        act.filename = renameFiles ? (sub + (act.suffix || '')) : act.orig_filename;
+      }
+      renderSplitModalBody();
+    }
+
+    function onSplitPresetChange(val) {
+      const inp = document.getElementById('sp-tpl-input');
+      if (inp && val) {
+        inp.value = val;
+        applyBulkSplitFormat();
+      }
+    }
+
+    function updateSplitItemField(idx, field, value) {
+      if (!spState || !spState.actions[idx]) return;
+      spState.actions[idx][field] = value;
+      refreshSplitScriptBox();
+    }
+
+    function buildSplitCommand() {
+      if (!spState) return '';
+      const root = (spState.root || spFolderPath).replace(/\\/+$/, '');
+      const subs = [];
+      const seen = new Set();
+      for (const a of spState.actions) {
+        const s = (a.subfolder || '').trim();
+        if (s && !seen.has(s)) { seen.add(s); subs.push(s); }
+      }
+      const lines = subs.map(s => `mkdir -p "${root}/${s}"`);
+      for (const a of spState.actions) {
+        const s = (a.subfolder || '').trim();
+        const f = (a.filename || a.orig_filename || '').trim();
+        if (s && f) lines.push(`mv -n "${a.from}" "${root}/${s}/${f}"`);
+      }
+      return lines.join('\n');
+    }
+
+    function refreshSplitScriptBox() {
+      const pre = document.getElementById('sp-script-pre');
+      if (pre) pre.textContent = buildSplitCommand();
+    }
+
+    function copySplitScript() {
+      const cmd = buildSplitCommand();
+      navigator.clipboard?.writeText(cmd);
+    }
+
+    function renderSplitModalBody() {
+      const box = document.getElementById('sp-body');
+      if (!spState || !spState.actions.length) {
+        box.innerHTML = '<div class="notice ok">No loose movie files to split in this folder.</div>';
+        return;
+      }
+      const curTpl = document.getElementById('sp-tpl-input')?.value || '{Title} ({Year})';
+      const curRen = document.getElementById('sp-rename-files')?.checked || false;
+      const cmd = buildSplitCommand();
+      const rowsHtml = spState.actions.map((a, idx) => `
+        <tr>
+          <td class="mono" style="font-size:11px;word-break:break-all;color:var(--muted);">${esc(a.orig_filename || '')}</td>
+          <td><input type="text" value="${esc(a.subfolder || '')}" style="width:100%;padding:5px 7px;font-size:12px;" oninput="updateSplitItemField(${idx}, 'subfolder', this.value)" /></td>
+          <td><input type="text" value="${esc(a.filename || '')}" style="width:100%;padding:5px 7px;font-size:12px;" oninput="updateSplitItemField(${idx}, 'filename', this.value)" /></td>
+        </tr>`).join('');
+
+      const controlsHtml = `
+        <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;">
+          <div class="field" style="min-width:170px;">
+            <label>Bulk Format Preset</label>
+            <select onchange="onSplitPresetChange(this.value)">
+              <option value="{Title} ({Year})" ${curTpl === '{Title} ({Year})' ? 'selected' : ''}>{Title} ({Year})</option>
+              <option value="{Title} [{Year}]" ${curTpl === '{Title} [{Year}]' ? 'selected' : ''}>{Title} [{Year}]</option>
+              <option value="{Title} ({Year}) [{Quality}]" ${curTpl === '{Title} ({Year}) [{Quality}]' ? 'selected' : ''}>{Title} ({Year}) [{Quality}]</option>
+              <option value="{Title} {Year}" ${curTpl === '{Title} {Year}' ? 'selected' : ''}>{Title} {Year}</option>
+              <option value="{Title}" ${curTpl === '{Title}' ? 'selected' : ''}>{Title}</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1;min-width:180px;">
+            <label>Custom Template ({Title}, {Year}, {Quality})</label>
+            <input id="sp-tpl-input" type="text" value="${esc(curTpl)}" oninput="applyBulkSplitFormat()" />
+          </div>
+          <label class="check-row" style="padding-bottom:6px;">
+            <input type="checkbox" id="sp-rename-files" ${curRen ? 'checked' : ''} onchange="applyBulkSplitFormat()" />
+            Also rename filenames to match
+          </label>
+        </div>`;
+
+      const scriptHtml = spState.read_only
+        ? `<div class="notice">
+            Ready to split <strong>${spState.actions.length}</strong> file(s). Edit any folder or filename below—the script updates live. Copy and run on Unraid (or mount <code>:rw</code> for 1-click split):
+            <pre id="sp-script-pre" class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;max-height:150px;font-size:11px;">${esc(cmd)}</pre>
+            <button class="sm" onclick="copySplitScript()">Copy Script</button>
+          </div>`
+        : `<div class="notice">Ready to split <strong>${spState.actions.length}</strong> file(s) into per-movie subfolders. Edit the bulk format or any individual folder/filename below before splitting:</div>`;
+
+      box.innerHTML = controlsHtml + scriptHtml + `
+        <div style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;">
+          <table>
+            <thead><tr><th style="width:28%;">Original File</th><th style="width:34%;">Movie Subfolder</th><th style="width:38%;">Target Filename</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
+
+      document.getElementById('sp-apply-btn').style.display = spState.read_only ? 'none' : 'inline-block';
+    }
+
     async function openSplitModal(arrPath) {
       spFolderPath = arrPath;
+      spState = null;
       document.getElementById('sp-path').textContent = arrPath;
       document.getElementById('sp-apply-btn').style.display = 'none';
       document.getElementById('sp-body').innerHTML = '<div class="notice">Inspecting loose movie files...</div>';
@@ -2066,41 +2190,31 @@ UI_HTML = """<!DOCTYPE html>
         body: JSON.stringify({ folder_path: arrPath, dry_run: true })
       });
       const data = await resp.json();
-      const box = document.getElementById('sp-body');
       if (!data.ok) {
-        box.innerHTML = `<div class="notice err">${esc(data.error || 'Failed to inspect folder')}</div>`;
+        document.getElementById('sp-body').innerHTML = `<div class="notice err">${esc(data.error || 'Failed to inspect folder')}</div>`;
         return;
       }
-      const actions = data.actions || [];
-      if (!actions.length) {
-        box.innerHTML = '<div class="notice ok">No loose movie files to split in this folder.</div>';
-        return;
-      }
-      const rows = actions.slice(0, 80).map(a =>
-        `<div class="mono" style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border);word-break:break-all;">
-          <span style="color:#f58a7e;">${esc(a.from)}</span><br/>&rarr; <span style="color:#4ade80;">${esc(a.to)}</span>
-        </div>`
-      ).join('');
-      if (data.read_only) {
-        box.innerHTML = `<div class="notice">
-          Ready to split <strong>${actions.length}</strong> file(s) into <strong>${data.movie_count}</strong> movie subfolder(s) (matching subtitles &amp; NFOs move together). Because your media mount is Read-Only (<code>:ro</code>), copy and run this safe script on Unraid (or mount <code>:rw</code> for 1-click split):
-          <pre class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;max-height:180px;font-size:11px;">${esc(data.command)}</pre>
-          <button class="sm" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(data.command))})">Copy Script</button>
-        </div><div style="max-height:200px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
-      } else {
-        box.innerHTML = `<div class="notice">Ready to create <strong>${data.movie_count}</strong> movie subfolder(s) and move <strong>${actions.length}</strong> file(s) (matching subtitles &amp; NFOs included; existing files are never overwritten):</div>
-          <div style="max-height:280px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
-        document.getElementById('sp-apply-btn').style.display = 'inline-block';
-      }
+      spState = {
+        root: data.root || arrPath,
+        read_only: !!data.read_only,
+        actions: (data.actions || []).map(a => ({...a})),
+      };
+      renderSplitModalBody();
     }
 
     async function applySplitFolder() {
+      if (!spState) return;
       const btn = document.getElementById('sp-apply-btn');
       btn.disabled = true; btn.textContent = 'Splitting...';
+      const custom_actions = spState.actions.map(a => ({
+        from: a.from,
+        subfolder: (a.subfolder || '').trim(),
+        filename: (a.filename || a.orig_filename || '').trim(),
+      }));
       const resp = await fetch('/api/split-folder', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ folder_path: spFolderPath, dry_run: false })
+        body: JSON.stringify({ folder_path: spFolderPath, dry_run: false, custom_actions })
       });
       const data = await resp.json();
       btn.disabled = false; btn.textContent = 'Split into Subfolders';
