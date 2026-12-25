@@ -758,6 +758,23 @@ def test_arr_file_health_and_plex_index_matching() -> None:
     assert srv_all.to_public_dict()["token_masked"] == "••••1234"
     assert "secret-tok" not in str(srv_all.to_public_dict())
 
+    # Plex-Assisted Matching resolves misspelled/ambiguous folder names via Plex's TMDB ID
+    from app.sync import _lookup_folder
+    pidx = PlexIndex(
+        server_name="Main Plex",
+        movies_folder_to_tmdb={"101 dalmations 1961": ("12230", "One Hundred and One Dalmatians")},
+    )
+    class _FakeClient:
+        def lookup_media(self, term: str):
+            if term == "tmdb:12230":
+                return [{"title": "One Hundred and One Dalmatians", "year": 1961, "tmdbId": 12230}]
+            return []
+    m, conf, reason, _cands = _lookup_folder(_FakeClient(), "101 Dalmations (1961)", "radarr", plex_indexes=[pidx])  # type: ignore[arg-type]
+    assert m is not None
+    assert m["tmdbId"] == 12230
+    assert conf == "exact_id"
+    assert reason is None
+
 
 
 

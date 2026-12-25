@@ -1653,7 +1653,7 @@ UI_HTML = """<!DOCTYPE html>
                             <option value="">Pick candidate (${cands.length})...</option>
                             ${cands.map(c => `<option value="${esc(c.id)}">${esc(c.title)} ${c.year ? '(' + esc(c.year) + ')' : ''} — ${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(c.id)}</option>`).join('')}
                           </select>` : ''}
-                          <input id="${fixId}" type="text" style="width:125px;" placeholder="${r.arr_type === 'radarr' ? 'TMDB ID' : 'TVDB ID'}" />
+                          <input id="${fixId}" type="text" style="width:125px;" value="${esc(it.plex_external_id || '')}" placeholder="${r.arr_type === 'radarr' ? 'TMDB ID' : 'TVDB ID'}" />
                           <button class="sm primary" onclick="submitFixMatch('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', '${fixId}', ${esc(JSON.stringify(it.tags || []))})">${it.status === 'skipped' ? 'Fix &amp; Import' : 'Override &amp; Import'}</button>
                         </div>
                       ` : ''}

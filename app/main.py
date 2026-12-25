@@ -440,11 +440,20 @@ class ScannerRunner:
             if info.get("log"):
                 self._log_event("info", str(info["log"]))
 
+        plex_indexes_all: list[tuple[PlexServerConfig, Any]] = []
+        for srv in self._active_plex_servers():
+            try:
+                pclient = PlexClient(srv.url, srv.token, timeout=min(self.config.request_timeout, 20))
+                plex_indexes_all.append((srv, pclient.build_index()))
+            except Exception as exc:
+                logger.warning("Pre-scan Plex index skipped for '%s': %s", srv.name, exc)
+
         def _scan_one(instance: InstanceConfig) -> dict[str, Any]:
             try:
                 sel = None
                 if selected_by_instance is not None:
                     sel = selected_by_instance.get(instance.name, set())
+                linked_plex = [idx for srv, idx in plex_indexes_all if srv.links_to(instance.name)]
                 summary = sync_instance(
                     instance=instance,
                     dry_run=effective_dry_run,
@@ -454,6 +463,7 @@ class ScannerRunner:
                     ignored_paths=set(self.config.ignored_paths),
                     progress_cb=_on_progress,
                     cancel_event=self._cancel_event,
+                    plex_indexes=linked_plex or None,
                 )
                 res_dict = summary.to_dict()
                 with self._state_lock:
@@ -534,11 +544,11 @@ class ScannerRunner:
                     else:
                         merged.append(prev)
                 merged.extend(by_name.values())
-                self._annotate_with_plex(merged)
+                self._annotate_with_plex(merged, prebuilt_indexes=plex_indexes_all or None)
                 self.last_results = merged
                 self._save_scan_cache()
                 return merged
-            self._annotate_with_plex(results)
+            self._annotate_with_plex(results, prebuilt_indexes=plex_indexes_all or None)
             self.last_results = results
             self._save_scan_cache()
             return results
@@ -1127,19 +1137,26 @@ class ScannerRunner:
             return [PlexServerConfig(name="Plex", url=self.config.plex_url, token=self.config.plex_token)]
         return []
 
-    def _annotate_with_plex(self, results: list[dict[str, Any]]) -> dict[str, Any] | None:
+    def _annotate_with_plex(
+        self,
+        results: list[dict[str, Any]],
+        prebuilt_indexes: list[tuple[PlexServerConfig, Any]] | None = None,
+    ) -> dict[str, Any] | None:
         servers = self._active_plex_servers()
         if not servers:
             return None
         indexes: list[tuple[PlexServerConfig, Any]] = []
         errors: list[str] = []
-        for srv in servers:
-            try:
-                client = PlexClient(srv.url, srv.token, timeout=min(self.config.request_timeout, 20))
-                indexes.append((srv, client.build_index()))
-            except Exception as exc:
-                logger.warning("Plex sync check skipped for '%s': %s", srv.name, exc)
-                errors.append(f"{srv.name}: {exc}")
+        if prebuilt_indexes is not None:
+            indexes = list(prebuilt_indexes)
+        else:
+            for srv in servers:
+                try:
+                    client = PlexClient(srv.url, srv.token, timeout=min(self.config.request_timeout, 20))
+                    indexes.append((srv, client.build_index()))
+                except Exception as exc:
+                    logger.warning("Plex sync check skipped for '%s': %s", srv.name, exc)
+                    errors.append(f"{srv.name}: {exc}")
         if not indexes:
             return {"error": "; ".join(errors) or "Could not reach any Plex server"}
         matched = 0
@@ -1156,6 +1173,7 @@ class ScannerRunner:
                 found_on: list[str] = []
                 missing_on: list[str] = []
                 first_title = ""
+                plex_ext_id = ""
                 for srv, idx in linked:
                     ok, ptitle = idx.match_item(
                         arr_type=arr_type,
@@ -1167,12 +1185,18 @@ class ScannerRunner:
                         found_on.append(srv.name)
                         if not first_title and ptitle:
                             first_title = ptitle
+                        if not plex_ext_id:
+                            f_id = idx.lookup_id_by_folder(arr_type, str(it.get("folder_name", "")))
+                            if f_id and f_id[0]:
+                                plex_ext_id = f_id[0]
                     else:
                         missing_on.append(srv.name)
                 it["in_plex"] = len(found_on) > 0
                 it["plex_title"] = first_title
                 it["plex_servers"] = found_on
                 it["plex_missing_servers"] = missing_on
+                if plex_ext_id:
+                    it["plex_external_id"] = plex_ext_id
                 if found_on:
                     matched += 1
                 else:

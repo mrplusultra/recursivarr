@@ -463,14 +463,27 @@ def _pick_best_match(
 
 
 def _lookup_folder(
-    client: ArrClient, folder_name: str, arr_type: str
+    client: ArrClient,
+    folder_name: str,
+    arr_type: str,
+    plex_indexes: list[Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str, str | None, list[dict[str, Any]]]:
-    """Try explicit ID tag, then raw folder name, then cleaned release name."""
+    """Try explicit ID tag, then Plex-verified folder ID, then raw folder name, then cleaned release name."""
     id_term = _extract_id_lookup_term(folder_name, arr_type)
     if id_term:
         results = client.lookup_media(id_term)
         if results:
             return results[0], "exact_id", None, []
+
+    # Plex-Assisted Matching: if a connected Plex server already matched this exact folder to a TMDB/TVDB ID, use it!
+    if plex_indexes:
+        prefix = "tmdb" if arr_type == "radarr" else "tvdb"
+        for pidx in plex_indexes:
+            found = pidx.lookup_id_by_folder(arr_type, folder_name)
+            if found and found[0]:
+                plex_results = client.lookup_media(f"{prefix}:{found[0]}")
+                if plex_results:
+                    return plex_results[0], "exact_id", None, []
 
     results = client.lookup_media(folder_name)
     match, conf, reason = _pick_best_match(folder_name, results, arr_type)
@@ -591,6 +604,7 @@ def sync_instance(
     ignored_paths: set[str] | None = None,
     progress_cb: Any = None,
     cancel_event: Any = None,
+    plex_indexes: list[Any] | None = None,
 ) -> SyncSummary:
     summary = SyncSummary(
         instance=instance.name,
@@ -670,6 +684,7 @@ def sync_instance(
             summary=summary,
             progress_cb=progress_cb,
             cancel_event=cancel_event,
+            plex_indexes=plex_indexes,
         )
 
     # Refresh final root list for status reporting
@@ -709,6 +724,7 @@ def _sync_single_path(
     summary: SyncSummary,
     progress_cb: Any = None,
     cancel_event: Any = None,
+    plex_indexes: list[Any] | None = None,
 ) -> None:
     if cancel_event is not None and cancel_event.is_set():
         return
@@ -791,6 +807,7 @@ def _sync_single_path(
             summary=summary,
             progress_cb=progress_cb,
             cancel_event=cancel_event,
+            plex_indexes=plex_indexes,
         )
     else:
         discovered_arr_roots: set[str] = set()
@@ -897,6 +914,7 @@ def _auto_import_media(
     summary: SyncSummary,
     progress_cb: Any = None,
     cancel_event: Any = None,
+    plex_indexes: list[Any] | None = None,
 ) -> None:
     id_key = "tmdbId" if instance.type == "radarr" else "tvdbId"
     arr_base = normalize_arr_path(mapping.arr_path)
@@ -1027,7 +1045,9 @@ def _auto_import_media(
                 continue
 
             try:
-                match, match_conf, skip_reason, candidates = _lookup_folder(client, folder_name, instance.type)
+                match, match_conf, skip_reason, candidates = _lookup_folder(
+                    client, folder_name, instance.type, plex_indexes=plex_indexes
+                )
                 misplaced = _detect_misplaced_warning(
                     local_media_dir=local_media_dir,
                     arr_media_path=arr_media_path,

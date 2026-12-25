@@ -27,6 +27,17 @@ class PlexIndex:
     shows_by_folder: dict[str, str] = field(default_factory=dict)
     movies_by_title: dict[str, str] = field(default_factory=dict)
     shows_by_title: dict[str, str] = field(default_factory=dict)
+    movies_folder_to_tmdb: dict[str, tuple[str, str]] = field(default_factory=dict)
+    shows_folder_to_tvdb: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+    def lookup_id_by_folder(self, arr_type: str, folder_name: str) -> tuple[str, str] | None:
+        """Return (tmdb_or_tvdb_id, plex_title) if Plex matched this exact folder on disk."""
+        fk = _norm_key(folder_name)
+        if not fk:
+            return None
+        if arr_type == "radarr":
+            return self.movies_folder_to_tmdb.get(fk)
+        return self.shows_folder_to_tvdb.get(fk)
 
     def match_item(
         self,
@@ -143,13 +154,19 @@ class PlexClient:
                     if isinstance(g, dict) and g.get("id"):
                         guids.append(str(g["id"]))
 
+                tmdb_id = ""
+                tvdb_id = ""
                 for g_str in guids:
                     for m in _GUID_RE.finditer(g_str):
                         prov, val = m.group(1).lower(), m.group(2).strip()
                         if sec_type == "movie" and prov == "tmdb":
                             idx.movies_by_tmdb[val] = title
+                            if not tmdb_id:
+                                tmdb_id = val
                         elif sec_type == "show" and prov == "tvdb":
                             idx.shows_by_tvdb[val] = title
+                            if not tvdb_id:
+                                tvdb_id = val
 
                 if sec_type == "movie":
                     if t_norm:
@@ -162,6 +179,8 @@ class PlexClient:
                                 fk = _norm_key(folder)
                                 if fk:
                                     idx.movies_by_folder[fk] = title
+                                    if tmdb_id:
+                                        idx.movies_folder_to_tmdb[fk] = (tmdb_id, title)
                 elif sec_type == "show":
                     if t_norm:
                         idx.shows_by_title[t_norm] = title
@@ -171,5 +190,7 @@ class PlexClient:
                             fk = _norm_key(posixpath.basename(lp))
                             if fk:
                                 idx.shows_by_folder[fk] = title
+                                if tvdb_id:
+                                    idx.shows_folder_to_tvdb[fk] = (tvdb_id, title)
 
         return idx
