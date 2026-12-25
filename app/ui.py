@@ -913,6 +913,7 @@ UI_HTML = """<!DOCTYPE html>
     let activeArrFilter = 'all';
     let activeLibraryFilter = 'all';
     let selectedMap = {}; // { instanceName: Set(arr_path) }
+    let seenPathsMap = {}; // { instanceName: Set(arr_path) } for incremental streaming auto-select
     let browseTargetInput = null;
     let browseCurrentPath = '/';
     let browseParentPath = null;
@@ -964,21 +965,21 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     function syncSelectedDefaults(results) {
-      // Auto-select high-confidence would_import items; leave title_only unchecked for user review
+      // Auto-select newly arriving high-confidence would_import items; leave title_only unchecked and respect manual unchecks
       for (const r of results) {
-        if (!selectedMap[r.instance]) {
-          selectedMap[r.instance] = new Set();
-          for (const it of (r.items || [])) {
+        if (!selectedMap[r.instance]) selectedMap[r.instance] = new Set();
+        if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Set();
+        for (const it of (r.items || [])) {
+          if (!seenPathsMap[r.instance].has(it.arr_path)) {
+            seenPathsMap[r.instance].add(it.arr_path);
             if (it.status === 'would_import' && it.match_confidence !== 'title_only') {
               selectedMap[r.instance].add(it.arr_path);
             }
           }
-        } else {
-          // Prune paths that are no longer would_import
-          const valid = new Set((r.items || []).filter(i => i.status === 'would_import').map(i => i.arr_path));
-          for (const p of [...selectedMap[r.instance]]) {
-            if (!valid.has(p)) selectedMap[r.instance].delete(p);
-          }
+        }
+        const valid = new Set((r.items || []).filter(i => i.status === 'would_import').map(i => i.arr_path));
+        for (const p of [...selectedMap[r.instance]]) {
+          if (!valid.has(p)) selectedMap[r.instance].delete(p);
         }
       }
       updateImportButton();
@@ -1056,6 +1057,10 @@ UI_HTML = """<!DOCTYPE html>
       const query = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
       const statusFilter = document.getElementById('status-filter')?.value || 'all';
       const el = document.getElementById('discovered-container');
+      const prevScrolls = {};
+      el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
+        prevScrolls[s.getAttribute('data-inst')] = s.scrollTop;
+      });
 
       if (!results.length) {
         document.getElementById('search-count').textContent = '';
@@ -1106,7 +1111,7 @@ UI_HTML = """<!DOCTYPE html>
               ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
             </div>
             ${(r.errors || []).length ? `<div class="notice err">${r.errors.map(esc).join('<br/>')}</div>` : ''}
-            ${filtered.length ? `<div class="table-scroll"><table>
+            ${filtered.length ? `<div class="table-scroll" data-inst="${esc(r.instance)}"><table>
               <thead><tr>
                 <th style="width:30px;"></th>
                 <th>Matched Title</th>
@@ -1181,6 +1186,10 @@ UI_HTML = """<!DOCTYPE html>
       }
       document.getElementById('search-count').textContent = `Showing ${totalMatched} of ${totalItems}`;
       el.innerHTML = html || '<div class="empty">No instances match the selected Arr filter.</div>';
+      el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
+        const key = s.getAttribute('data-inst');
+        if (prevScrolls[key]) s.scrollTop = prevScrolls[key];
+      });
     }
 
     function renderArrPreview(arrType, containerId) {

@@ -53,19 +53,19 @@ class SyncSummary:
             "arr_type": self.arr_type,
             "mode": self.mode,
             "dry_run": self.dry_run,
-            "scan_paths": self.scan_paths,
-            "arr_roots": self.arr_roots,
+            "scan_paths": list(self.scan_paths),
+            "arr_roots": list(self.arr_roots),
             "discovered_roots": self.discovered_roots,
             "discovered_media": self.discovered_media,
-            "added_roots": self.added_roots,
-            "existing_roots": self.existing_roots,
-            "pruned_roots": self.pruned_roots,
-            "imported_media": self.imported_media,
+            "added_roots": list(self.added_roots),
+            "existing_roots": list(self.existing_roots),
+            "pruned_roots": list(self.pruned_roots),
+            "imported_media": list(self.imported_media),
             "already_in_arr_count": len(self.already_in_arr),
-            "skipped_media": self.skipped_media,
+            "skipped_media": list(self.skipped_media),
             "loose_files_count": len(self.loose_files),
-            "items": self.items,
-            "errors": self.errors,
+            "items": list(self.items),
+            "errors": list(self.errors),
         }
 
 
@@ -752,6 +752,7 @@ def _auto_import_media(
                     "current": done_dirs,
                     "total": total_dirs,
                     "item": folder_name,
+                    "summary": summary,
                 })
             depth = _nesting_depth(arr_media_path, arr_root)
             item_tags = collect_item_tags(

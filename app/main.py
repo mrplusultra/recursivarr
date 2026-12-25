@@ -226,6 +226,7 @@ class ScannerRunner:
         self.last_results: list[dict[str, Any]] = []
         self.is_scanning: bool = False
         self.scan_progress: dict[str, Any] | None = None
+        self._live_summaries: dict[str, Any] = {}
         self.activity_log: list[dict[str, str]] = []
 
     def _log_event(self, level: str, message: str) -> None:
@@ -252,6 +253,7 @@ class ScannerRunner:
 
         effective_dry_run = self.config.dry_run if dry_run_override is None else dry_run_override
         self.is_scanning = True
+        self._live_summaries = {}
         self.scan_progress = {"phase": "starting", "current": 0, "total": 0, "item": "", "instance": "", "library": ""}
         self._log_event(
             "info",
@@ -267,6 +269,8 @@ class ScannerRunner:
                 "total": int(info.get("total", 0)),
                 "item": str(info.get("item", "")),
             }
+            if info.get("summary") is not None and info.get("instance"):
+                self._live_summaries[str(info["instance"])] = info["summary"]
             if info.get("log"):
                 self._log_event("info", str(info["log"]))
 
@@ -287,6 +291,7 @@ class ScannerRunner:
                     )
                     res_dict = summary.to_dict()
                     results.append(res_dict)
+                    self._live_summaries[instance.name] = res_dict
                     if res_dict.get("errors"):
                         self._log_event(
                             "error",
@@ -319,6 +324,7 @@ class ScannerRunner:
         finally:
             self.is_scanning = False
             self.scan_progress = None
+            self._live_summaries = {}
             self._lock.release()
 
     def upsert_instance(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
@@ -693,6 +699,13 @@ class ScannerRunner:
                 label = pm.library or inst.name
                 if label not in libraries:
                     libraries.append(label)
+        if self.is_scanning and self._live_summaries:
+            live_results = [
+                s.to_dict() if hasattr(s, "to_dict") else s
+                for s in list(self._live_summaries.values())
+            ]
+        else:
+            live_results = self.last_results
         return {
             "version": __version__,
             "scanning": self.is_scanning,
@@ -705,7 +718,7 @@ class ScannerRunner:
             "libraries": libraries,
             "last_run_at": self.last_run_at,
             "next_run_at": self.next_run_at,
-            "last_results": self.last_results,
+            "last_results": live_results,
             "scan_progress": self.scan_progress,
             "activity_log": list(reversed(self.activity_log[-20:])),
         }
