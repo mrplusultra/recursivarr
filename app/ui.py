@@ -1230,7 +1230,7 @@ UI_HTML = """<!DOCTYPE html>
     let activeArrFilter = 'all';
     let activeLibraryFilter = 'all';
     let selectedMap = {}; // { instanceName: Set(arr_path) }
-    let seenPathsMap = {}; // { instanceName: Set(arr_path) } for incremental streaming auto-select
+    let seenPathsMap = {}; // { instanceName: Set(arr_path|match_confidence) } for incremental streaming auto-select
     let browseTargetInput = null;
     let browseCurrentPath = '/';
     let browseParentPath = null;
@@ -1291,10 +1291,13 @@ UI_HTML = """<!DOCTYPE html>
         if (!selectedMap[r.instance]) selectedMap[r.instance] = new Set();
         if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Set();
         for (const it of (r.items || [])) {
-          if (!seenPathsMap[r.instance].has(it.arr_path)) {
-            seenPathsMap[r.instance].add(it.arr_path);
+          const seenKey = it.arr_path + '|' + (it.match_confidence || '');
+          if (!seenPathsMap[r.instance].has(seenKey)) {
+            seenPathsMap[r.instance].add(seenKey);
             if (it.status === 'would_import' && it.match_confidence !== 'title_only') {
               selectedMap[r.instance].add(it.arr_path);
+            } else {
+              selectedMap[r.instance].delete(it.arr_path);
             }
           }
         }
