@@ -1342,16 +1342,40 @@ UI_HTML = """<!DOCTYPE html>
       return filtered;
     }
 
-    function renderDiscovered() {
+    let lastDiscoveredSig = '';
+    let tablePointerDown = false;
+    let lastTableScrollTs = 0;
+    let scrollResumeTimer = null;
+    window.addEventListener('pointerup', () => { tablePointerDown = false; });
+    window.addEventListener('mouseup', () => { tablePointerDown = false; });
+
+    function renderDiscovered(force) {
       const results = (latestStatus && latestStatus.last_results) || [];
       const statusFilter = document.getElementById('status-filter')?.value || 'all';
+      const searchQ = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+      const sortBy = document.getElementById('sort-select')?.value || 'action';
       const el = document.getElementById('discovered-container');
       const pillsEl = document.getElementById('status-pills-bar');
-      // Never wipe table DOM while user is interacting with a dropdown/input inside it (e.g. during live scan polling)
+      // Never wipe table DOM while user is interacting with a dropdown/input, dragging a scrollbar, or actively scrolling
       const active = document.activeElement;
-      if (active && el.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) {
+      if (!force && active && el.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) {
         return;
       }
+      if (!force && (tablePointerDown || (Date.now() - lastTableScrollTs < 1500))) {
+        return;
+      }
+      const sig = JSON.stringify([
+        activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy,
+        results.map(r => {
+          const items = r.items || [];
+          const last = items.length ? items[items.length - 1] : null;
+          return [r.instance, items.length, (r.errors || []).length, last ? (last.arr_path || last.title) : '', selectedMap[r.instance] ? selectedMap[r.instance].size : 0];
+        })
+      ]);
+      if (!force && sig === lastDiscoveredSig) {
+        return;
+      }
+      lastDiscoveredSig = sig;
       const prevScrolls = {};
       el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
         prevScrolls[s.getAttribute('data-inst')] = s.scrollTop;
@@ -1511,6 +1535,14 @@ UI_HTML = """<!DOCTYPE html>
       el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
         const key = s.getAttribute('data-inst');
         if (prevScrolls[key]) s.scrollTop = prevScrolls[key];
+        s.addEventListener('pointerdown', () => { tablePointerDown = true; }, { passive: true });
+        s.addEventListener('scroll', () => {
+          lastTableScrollTs = Date.now();
+          if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
+          scrollResumeTimer = setTimeout(() => {
+            if (!tablePointerDown && Date.now() - lastTableScrollTs >= 1500) renderDiscovered(false);
+          }, 1600);
+        }, { passive: true });
       });
     }
 
@@ -3401,7 +3433,7 @@ UI_HTML = """<!DOCTYPE html>
           clearInterval(pollTimer);
           pollTimer = null;
         }
-      }, 500);
+      }, 1500);
     }
 
     async function refreshStatus() {

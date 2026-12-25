@@ -69,9 +69,10 @@ class ScanResult:
 
 
 def is_ignored_dir(dirname: str, exclude_dirs: tuple[str, ...]) -> bool:
-    if dirname.startswith("."):
+    low = dirname.lower()
+    if dirname.startswith(".") or low in ("_unpack", "_failed", "_inter"):
         return True
-    return dirname.lower() in exclude_dirs
+    return low in exclude_dirs
 
 
 def is_sample_file(filename: str) -> bool:
