@@ -460,8 +460,12 @@ class ScannerRunner:
             quality_profile=qp,
             tags=p_tags,
         )
-        # Replace existing mapping with same scan_path or append
-        inst.paths = [p for p in inst.paths if p.scan_path != pm.scan_path]
+        # Replace existing mapping with same scan_path (or original_scan_path on rename) or append
+        orig_sp = str(data.get("original_scan_path", "")).strip()
+        replace_targets = {pm.scan_path}
+        if orig_sp:
+            replace_targets.add(orig_sp)
+        inst.paths = [p for p in inst.paths if p.scan_path not in replace_targets]
         inst.paths.append(pm)
         persisted = False
         try:

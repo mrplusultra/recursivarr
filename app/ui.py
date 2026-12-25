@@ -367,130 +367,46 @@ UI_HTML = """<!DOCTYPE html>
     <section id="tab-connections" class="tab-panel">
       <div class="panel">
         <div class="panel-header">
-          <div class="panel-title">Add or Edit Radarr / Sonarr Connection</div>
-          <span style="font-size:12px;color:var(--muted);">Saved to <code>/config/config.yml</code></span>
-        </div>
-        <div class="panel-body">
-          <div id="conn-feedback"></div>
-          <div class="form-grid">
-            <div class="field">
-              <label>App Type</label>
-              <select id="cfg-type" onchange="onTypeChange()">
-                <option value="radarr">Radarr (Movies)</option>
-                <option value="sonarr">Sonarr (TV Shows)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Instance Name</label>
-              <input id="cfg-name" type="text" placeholder="radarr" value="radarr" />
-            </div>
-            <div class="field">
-              <label>Arr URL (Unraid IP + Port)</label>
-              <input id="cfg-url" type="url" placeholder="http://YOUR-SERVER-IP:7878" />
-            </div>
-            <div class="field">
-              <label>API Key (Settings &rarr; General in Arr)</label>
-              <input id="cfg-apikey" type="password" placeholder="Paste API key (blank keeps existing on edit)" />
-            </div>
-            <div class="field">
-              <label>Scan Path(s) inside Recursivarr</label>
-              <div class="input-row">
-                <input id="cfg-scan-paths" type="text" list="mounted-paths-list" placeholder="/movies" value="/movies" />
-                <button type="button" class="sm" onclick="openFolderBrowser('cfg-scan-paths')">Browse...</button>
-              </div>
-              <div class="help">Pick from mounted Docker paths or comma-separate multiple paths</div>
-            </div>
-            <div class="field">
-              <label>Matching Path(s) inside Radarr / Sonarr</label>
-              <input id="cfg-arr-paths" type="text" list="mounted-roots-list" placeholder="/movies (blank = same as scan path)" />
-              <div class="help">Must match the container path seen by Radarr/Sonarr on Unraid</div>
-            </div>
-            <div class="field">
-              <label>Quality Profile</label>
-              <select id="cfg-profile-select" onchange="syncProfileInput()">
-                <option value="">(Test Connection to load profiles, or type below)</option>
-              </select>
-              <input id="cfg-profile" type="text" placeholder="e.g. HD-1080p (blank = Arr default)" />
-            </div>
-            <div class="field">
-              <label>Import Mode</label>
-              <select id="cfg-mode">
-                <option value="direct_import">Direct Import (Recommended — 0 extra roots)</option>
-                <option value="register_roots">Register Subfolder Roots (Legacy)</option>
-              </select>
-            </div>
-          </div>
-
-          <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;margin-bottom:12px;">
-            <div style="font-weight:700;font-size:13px;margin-bottom:10px;">Tagging &amp; Tag File Settings</div>
-            <div class="form-grid">
-              <div class="field">
-                <label class="check-row" style="margin-top:4px;">
-                  <input id="cfg-auto-tag" type="checkbox" checked />
-                  <span>Auto-tag from parent category folders</span>
-                </label>
-                <div class="help">Turns <code>/movies/animation/anime/Movie</code> into tags <code>animation</code>, <code>anime</code></div>
-              </div>
-              <div class="field">
-                <label>Tag File Name (optional)</label>
-                <input id="cfg-tag-file" type="text" value=".recursivarr-tags" placeholder=".recursivarr-tags (blank to disable)" />
-                <div class="help">Place this file in any category folder with comma/newline tags to tag all media inside</div>
-              </div>
-              <div class="field">
-                <label>Default Static Tags (optional)</label>
-                <input id="cfg-tags" type="text" placeholder="e.g. recursivarr, imported" />
-                <div class="help">Applied to every item imported for this instance</div>
-              </div>
-            </div>
-          </div>
-
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button onclick="testConnection()">Test Connection &amp; Load Profiles</button>
-            <button class="primary" onclick="saveInstance()">Save Connection &amp; Dry Run</button>
-            <button onclick="resetConnForm()">Clear Form</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title">Plex-Style Libraries (Separate Scan Paths &amp; Categories)</div>
-          <span style="font-size:12px;color:var(--muted);">Group folders like <code>Anime</code>, <code>Live Action</code>, or <code>4K</code> with custom profiles &amp; tags</span>
+          <div class="panel-title">Plex-Style Libraries</div>
+          <span style="font-size:12px;color:var(--muted);">Add new libraries below, or click <strong>Edit</strong> on any row to update in a popup</span>
         </div>
         <div class="panel-body">
           <div id="lib-feedback"></div>
           <div id="lib-path-warning"></div>
-          <div class="form-grid">
-            <div class="field">
-              <label>Library Name</label>
-              <input id="lib-name" type="text" placeholder="e.g. Anime, Live Action Movies, Western Animation" />
-            </div>
-            <div class="field">
-              <label>Target Arr Instance</label>
-              <select id="lib-instance"></select>
-            </div>
-            <div class="field">
-              <label>Scan Path</label>
-              <div class="input-row">
-                <input id="lib-scan-path" type="text" list="mounted-paths-list" placeholder="/movies/animation/anime" oninput="checkLibPathWarning()" />
-                <button type="button" class="sm" onclick="openFolderBrowser('lib-scan-path')">Browse...</button>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:var(--panel-2);margin-bottom:16px;">
+            <div style="font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin-bottom:10px;">Add New Library</div>
+            <div class="form-grid">
+              <div class="field">
+                <label>Library Name</label>
+                <input id="lib-name" type="text" placeholder="e.g. Anime, Live Action, 4K" />
+              </div>
+              <div class="field">
+                <label>Target Arr Instance</label>
+                <select id="lib-instance"></select>
+              </div>
+              <div class="field">
+                <label>Scan Path</label>
+                <div class="input-row">
+                  <input id="lib-scan-path" type="text" list="mounted-paths-list" placeholder="/movies/animation/anime" oninput="checkLibPathWarning()" />
+                  <button type="button" class="sm" onclick="openFolderBrowser('lib-scan-path')">Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Arr Root Folder</label>
+                <input id="lib-root-folder" type="text" list="mounted-roots-list" placeholder="e.g. /movies or /tv" oninput="checkLibPathWarning()" />
+              </div>
+              <div class="field">
+                <label>Quality Profile Override (optional)</label>
+                <input id="lib-profile" type="text" placeholder="blank = instance default" />
+              </div>
+              <div class="field">
+                <label>Library Tags (optional)</label>
+                <input id="lib-tags" type="text" placeholder="e.g. anime, subbed" />
               </div>
             </div>
-            <div class="field">
-              <label>Arr Root Folder (optional)</label>
-              <input id="lib-root-folder" type="text" list="mounted-roots-list" placeholder="e.g. /movies (keeps single top-level root)" oninput="checkLibPathWarning()" />
+            <div>
+              <button class="primary" onclick="addLibrary()">+ Add Library &amp; Dry Run</button>
             </div>
-            <div class="field">
-              <label>Quality Profile Override (optional)</label>
-              <input id="lib-profile" type="text" placeholder="e.g. Anime-1080p (blank = instance default)" />
-            </div>
-            <div class="field">
-              <label>Library Tags (optional)</label>
-              <input id="lib-tags" type="text" placeholder="e.g. anime, subbed" />
-            </div>
-          </div>
-          <div style="margin-bottom:14px;">
-            <button class="primary" onclick="addLibrary()">Add Library Path &amp; Dry Run</button>
           </div>
           <div id="libraries-list"></div>
         </div>
@@ -499,9 +415,91 @@ UI_HTML = """<!DOCTYPE html>
       <div class="panel">
         <div class="panel-header">
           <div class="panel-title">Configured Connections</div>
-          <span id="conn-count" style="font-size:12px;color:var(--muted);"></span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="conn-count" style="font-size:12px;color:var(--muted);"></span>
+            <button class="sm primary" onclick="toggleAddConnPanel()">+ Add Connection</button>
+          </div>
         </div>
-        <div class="panel-body" id="connections-list"></div>
+        <div class="panel-body">
+          <div id="add-conn-wrap" style="display:none;border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--panel-2);margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <div style="font-weight:700;font-size:13px;">Add New Radarr / Sonarr Connection</div>
+              <button class="sm" onclick="toggleAddConnPanel(false)">Close</button>
+            </div>
+            <div id="conn-feedback"></div>
+            <div class="form-grid">
+              <div class="field">
+                <label>App Type</label>
+                <select id="cfg-type" onchange="onTypeChange()">
+                  <option value="radarr">Radarr (Movies)</option>
+                  <option value="sonarr">Sonarr (TV Shows)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Instance Name</label>
+                <input id="cfg-name" type="text" placeholder="radarr" value="radarr" />
+              </div>
+              <div class="field">
+                <label>Arr URL (Server IP + Port)</label>
+                <input id="cfg-url" type="url" placeholder="http://YOUR-SERVER-IP:7878" />
+              </div>
+              <div class="field">
+                <label>API Key (Settings &rarr; General in Arr)</label>
+                <input id="cfg-apikey" type="password" placeholder="Paste API key" />
+              </div>
+              <div class="field">
+                <label>Scan Path(s) inside Recursivarr</label>
+                <div class="input-row">
+                  <input id="cfg-scan-paths" type="text" list="mounted-paths-list" placeholder="/movies" value="/movies" />
+                  <button type="button" class="sm" onclick="openFolderBrowser('cfg-scan-paths')">Browse...</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Matching Path(s) inside Radarr / Sonarr</label>
+                <input id="cfg-arr-paths" type="text" list="mounted-roots-list" placeholder="/movies (blank = same as scan path)" />
+              </div>
+              <div class="field">
+                <label>Quality Profile</label>
+                <select id="cfg-profile-select" onchange="syncProfileInput()">
+                  <option value="">(Test Connection to load profiles, or type below)</option>
+                </select>
+                <input id="cfg-profile" type="text" placeholder="e.g. HD-1080p (blank = Arr default)" />
+              </div>
+              <div class="field">
+                <label>Import Mode</label>
+                <select id="cfg-mode">
+                  <option value="direct_import">Direct Import (Recommended — 0 extra roots)</option>
+                  <option value="register_roots">Register Subfolder Roots (Legacy)</option>
+                </select>
+              </div>
+            </div>
+            <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px;margin-bottom:12px;">
+              <div style="font-weight:700;font-size:13px;margin-bottom:10px;">Tagging &amp; Tag File Settings</div>
+              <div class="form-grid">
+                <div class="field">
+                  <label class="check-row" style="margin-top:4px;">
+                    <input id="cfg-auto-tag" type="checkbox" checked />
+                    <span>Auto-tag from parent category folders</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label>Tag File Name (optional)</label>
+                  <input id="cfg-tag-file" type="text" value=".recursivarr-tags" placeholder=".recursivarr-tags (blank to disable)" />
+                </div>
+                <div class="field">
+                  <label>Default Static Tags (optional)</label>
+                  <input id="cfg-tags" type="text" placeholder="e.g. recursivarr, imported" />
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button onclick="testConnection()">Test Connection &amp; Load Profiles</button>
+              <button class="primary" onclick="saveInstance()">Add Connection &amp; Dry Run</button>
+              <button onclick="resetConnForm()">Clear Form</button>
+            </div>
+          </div>
+          <div id="connections-list"></div>
+        </div>
       </div>
 
       <div class="panel">
@@ -624,6 +622,105 @@ UI_HTML = """<!DOCTYPE html>
 
   <datalist id="mounted-paths-list"></datalist>
   <datalist id="mounted-roots-list"></datalist>
+
+  <!-- EDIT LIBRARY MODAL -->
+  <div class="modal-backdrop" id="edit-lib-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="edit-lib-title">Edit Library</span>
+        <button class="sm" onclick="closeModal('edit-lib-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="edit-lib-feedback"></div>
+        <div id="edit-lib-path-warning"></div>
+        <input type="hidden" id="edit-lib-instance" />
+        <input type="hidden" id="edit-lib-orig-path" />
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field">
+            <label>Library Name</label>
+            <input id="edit-lib-name" type="text" placeholder="e.g. Anime (Movies)" />
+          </div>
+          <div class="field">
+            <label>Arr Root Folder</label>
+            <input id="edit-lib-root" type="text" list="mounted-roots-list" placeholder="/movies or /tv" oninput="checkEditLibPathWarning()" />
+          </div>
+          <div class="field" style="grid-column:1 / -1;">
+            <label>Scan Path</label>
+            <div class="input-row">
+              <input id="edit-lib-scan" type="text" list="mounted-paths-list" oninput="checkEditLibPathWarning()" />
+              <button type="button" class="sm" onclick="openFolderBrowser('edit-lib-scan')">Browse...</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Quality Profile Override (optional)</label>
+            <input id="edit-lib-profile" type="text" placeholder="blank = instance default" />
+          </div>
+          <div class="field">
+            <label>Library Tags (optional)</label>
+            <input id="edit-lib-tags" type="text" placeholder="e.g. anime, subbed" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('edit-lib-modal')">Cancel</button>
+        <button class="primary" onclick="saveEditLibrary()">Save Changes &amp; Dry Run</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EDIT CONNECTION MODAL -->
+  <div class="modal-backdrop" id="edit-conn-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="edit-conn-title">Edit Connection</span>
+        <button class="sm" onclick="closeModal('edit-conn-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="edit-conn-feedback"></div>
+        <input type="hidden" id="edit-conn-name" />
+        <input type="hidden" id="edit-conn-type" />
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field">
+            <label>Arr URL</label>
+            <input id="edit-conn-url" type="url" />
+          </div>
+          <div class="field">
+            <label>API Key (blank keeps existing)</label>
+            <input id="edit-conn-apikey" type="password" placeholder="Leave blank to keep existing" />
+          </div>
+          <div class="field">
+            <label>Default Quality Profile</label>
+            <input id="edit-conn-profile" type="text" placeholder="e.g. HD-1080p" />
+          </div>
+          <div class="field">
+            <label>Import Mode</label>
+            <select id="edit-conn-mode">
+              <option value="direct_import">Direct Import (0 extra roots)</option>
+              <option value="register_roots">Register Subfolder Roots (Legacy)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Tag File Name</label>
+            <input id="edit-conn-tag-file" type="text" placeholder=".recursivarr-tags" />
+          </div>
+          <div class="field">
+            <label>Default Static Tags</label>
+            <input id="edit-conn-tags" type="text" placeholder="e.g. recursivarr" />
+          </div>
+          <div class="field" style="grid-column:1 / -1;">
+            <label class="check-row">
+              <input id="edit-conn-auto-tag" type="checkbox" />
+              <span>Auto-tag from parent category folders</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('edit-conn-modal')">Cancel</button>
+        <button class="primary" onclick="saveEditConnection()">Save Connection &amp; Dry Run</button>
+      </div>
+    </div>
+  </div>
 
   <!-- CONFIRM IMPORT MODAL -->
   <div class="modal-backdrop" id="import-modal">
@@ -1074,14 +1171,17 @@ UI_HTML = """<!DOCTYPE html>
         libsEl.innerHTML = '<div class="empty">No libraries configured yet.</div>';
         return;
       }
-      const opts = configs.map(c => {
+      const sortedConfigs = [...configs].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : (a.type === 'radarr' ? -1 : 1)));
+      const prevLibVal = libSel.value;
+      const prevManVal = manSel.value;
+      const opts = sortedConfigs.map(c => {
         const label = c.name.toLowerCase() === c.type.toLowerCase() ? `${c.type.toUpperCase()}` : `${c.name} (${c.type})`;
         return `<option value="${esc(c.name)}">${esc(label)}</option>`;
       }).join('');
       manSel.innerHTML = opts;
       libSel.innerHTML = opts;
-
-      const sortedConfigs = [...configs].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : (a.type === 'radarr' ? -1 : 1)));
+      if (prevLibVal && sortedConfigs.some(c => c.name === prevLibVal)) libSel.value = prevLibVal;
+      if (prevManVal && sortedConfigs.some(c => c.name === prevManVal)) manSel.value = prevManVal;
       libsEl.innerHTML = sortedConfigs.map(inst => {
         const pill = inst.type === 'radarr' ? '<span class="pill radarr">RADARR</span>' : '<span class="pill sonarr">SONARR</span>';
         const showName = inst.name.toLowerCase() !== inst.type.toLowerCase() ? ` <strong>${esc(inst.name)}</strong>` : '';
@@ -1159,20 +1259,59 @@ UI_HTML = """<!DOCTYPE html>
       if (v) document.getElementById('cfg-profile').value = v;
     }
 
+    function toggleAddConnPanel(force) {
+      const w = document.getElementById('add-conn-wrap');
+      if (!w) return;
+      const show = force === undefined ? w.style.display === 'none' : !!force;
+      w.style.display = show ? 'block' : 'none';
+      if (show) document.getElementById('cfg-url').focus();
+    }
+
     function editInstance(c) {
-      document.getElementById('cfg-type').value = c.type;
-      document.getElementById('cfg-name').value = c.name;
-      document.getElementById('cfg-url').value = c.url;
-      document.getElementById('cfg-apikey').value = '';
-      document.getElementById('cfg-scan-paths').value = (c.paths || []).map(p => p.scan_path).join(', ');
-      document.getElementById('cfg-arr-paths').value = (c.paths || []).map(p => p.arr_path).join(', ');
-      document.getElementById('cfg-profile').value = c.quality_profile || '';
-      document.getElementById('cfg-mode').value = c.mode || 'direct_import';
-      document.getElementById('cfg-auto-tag').checked = !!c.auto_tag_from_folders;
-      document.getElementById('cfg-tag-file').value = c.tag_file_name ?? '.recursivarr-tags';
-      document.getElementById('cfg-tags').value = (c.tags || []).join(', ');
-      document.getElementById('conn-feedback').innerHTML = `<div class="notice">Editing <strong>${esc(c.name)}</strong>. Leave API Key blank to keep existing (${esc(c.api_key_masked)}).</div>`;
-      window.scrollTo({top: 0, behavior: 'smooth'});
+      document.getElementById('edit-conn-title').textContent = `Edit ${c.type.toUpperCase()} Connection (${c.name})`;
+      document.getElementById('edit-conn-name').value = c.name;
+      document.getElementById('edit-conn-type').value = c.type;
+      document.getElementById('edit-conn-url').value = c.url || '';
+      document.getElementById('edit-conn-apikey').value = '';
+      document.getElementById('edit-conn-profile').value = c.quality_profile || '';
+      document.getElementById('edit-conn-mode').value = c.mode || 'direct_import';
+      document.getElementById('edit-conn-auto-tag').checked = !!c.auto_tag_from_folders;
+      document.getElementById('edit-conn-tag-file').value = c.tag_file_name ?? '.recursivarr-tags';
+      document.getElementById('edit-conn-tags').value = (c.tags || []).join(', ');
+      document.getElementById('edit-conn-feedback').innerHTML = `<div class="notice">Existing API key (${esc(c.api_key_masked)}) is kept unless you enter a new one. Your Plex-Style Libraries are preserved automatically.</div>`;
+      openModal('edit-conn-modal');
+    }
+
+    async function saveEditConnection() {
+      const fb = document.getElementById('edit-conn-feedback');
+      const name = document.getElementById('edit-conn-name').value;
+      const existing = ((latestStatus && latestStatus.configured_instances) || []).find(c => c.name === name);
+      const paths = existing ? (existing.paths || []) : [];
+      const payload = {
+        name,
+        type: document.getElementById('edit-conn-type').value,
+        url: document.getElementById('edit-conn-url').value.trim(),
+        api_key: document.getElementById('edit-conn-apikey').value.trim(),
+        paths,
+        quality_profile: document.getElementById('edit-conn-profile').value.trim() || null,
+        mode: document.getElementById('edit-conn-mode').value,
+        auto_tag_from_folders: document.getElementById('edit-conn-auto-tag').checked,
+        tag_file_name: document.getElementById('edit-conn-tag-file').value.trim(),
+        tags: document.getElementById('edit-conn-tags').value.trim(),
+        scan_now: true,
+      };
+      const resp = await fetch('/api/instances', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        closeModal('edit-conn-modal');
+        startPolling();
+      } else {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'Could not save connection')}</div>`;
+      }
     }
 
     function resetConnForm() {
@@ -1347,16 +1486,57 @@ UI_HTML = """<!DOCTYPE html>
       }
     }
 
+    function checkEditLibPathWarning() {
+      const el = document.getElementById('edit-lib-path-warning');
+      if (!el) return;
+      const sp = document.getElementById('edit-lib-scan').value.trim();
+      const rf = document.getElementById('edit-lib-root').value.trim();
+      const warn = getLibraryPathWarning(sp, rf);
+      if (!warn) { el.innerHTML = ''; return; }
+      el.innerHTML = `<div class="notice ${warn.level === 'err' ? 'err' : ''}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span><strong>Path check:</strong> ${esc(warn.msg)}.</span>
+        <button type="button" class="sm" onclick="document.getElementById('edit-lib-root').value='${esc(warn.fix)}';checkEditLibPathWarning();">Use ${esc(warn.fix)}</button>
+      </div>`;
+    }
+
     function editLibrary(instName, p) {
-      document.getElementById('lib-name').value = p.library || '';
-      document.getElementById('lib-instance').value = instName;
-      document.getElementById('lib-scan-path').value = p.scan_path || '';
-      document.getElementById('lib-root-folder').value = p.root_folder || '';
-      document.getElementById('lib-profile').value = p.quality_profile || '';
-      document.getElementById('lib-tags').value = (p.tags || []).join(', ');
-      checkLibPathWarning();
-      document.getElementById('lib-feedback').innerHTML = `<div class="notice">Editing library <strong>${esc(p.library || p.scan_path)}</strong>. Update fields (e.g. Arr Root Folder) and click <strong>Add Library Path &amp; Dry Run</strong> to save.</div>`;
-      document.getElementById('lib-name').focus();
+      document.getElementById('edit-lib-title').textContent = `Edit Library (${instName.toUpperCase()})`;
+      document.getElementById('edit-lib-instance').value = instName;
+      document.getElementById('edit-lib-orig-path').value = p.scan_path || '';
+      document.getElementById('edit-lib-name').value = p.library || '';
+      document.getElementById('edit-lib-scan').value = p.scan_path || '';
+      document.getElementById('edit-lib-root').value = p.root_folder || '';
+      document.getElementById('edit-lib-profile').value = p.quality_profile || '';
+      document.getElementById('edit-lib-tags').value = (p.tags || []).join(', ');
+      document.getElementById('edit-lib-feedback').innerHTML = '';
+      checkEditLibPathWarning();
+      openModal('edit-lib-modal');
+    }
+
+    async function saveEditLibrary() {
+      const fb = document.getElementById('edit-lib-feedback');
+      const resp = await fetch('/api/libraries', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: document.getElementById('edit-lib-instance').value,
+          original_scan_path: document.getElementById('edit-lib-orig-path').value,
+          library: document.getElementById('edit-lib-name').value.trim(),
+          scan_path: document.getElementById('edit-lib-scan').value.trim(),
+          root_folder: document.getElementById('edit-lib-root').value.trim(),
+          quality_profile: document.getElementById('edit-lib-profile').value.trim() || null,
+          tags: document.getElementById('edit-lib-tags').value.trim(),
+          scan_now: true,
+        }),
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        closeModal('edit-lib-modal');
+        document.getElementById('lib-feedback').innerHTML = `<div class="notice ok">Saved library changes and started a Dry Run.</div>`;
+        startPolling();
+      } else {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'Could not save library')}</div>`;
+      }
     }
 
     async function removeLibrary(instName, scanPath) {
