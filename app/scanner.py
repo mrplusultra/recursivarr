@@ -49,6 +49,7 @@ SEASON_FOLDER_RE = re.compile(
     r"^(?:(?:season|staffel|temporada|saison)\s*0*\d+(?:\s*\([^)]*\))?|s0*\d{1,3})$",
     re.IGNORECASE,
 )
+EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
 SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$)", re.IGNORECASE)
 
@@ -84,9 +85,31 @@ def is_series_subfolder(dirname: str) -> bool:
 
 
 def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> Path:
-    """Walk upward from the directory holding video files past extras/season folders."""
+    """Walk upward from the directory holding video files past extras/season/release folders."""
     current = file_dir
     is_sub = is_movie_subfolder if arr_type == "radarr" else is_series_subfolder
+
+    # For TV series, if ANY ancestor below base_dir is a Season/Specials folder,
+    # collapse un-flattened episode release subfolders (e.g. Show/Season 04/Release.S04E04/file.mkv)
+    # straight up to the parent show folder.
+    if arr_type == "sonarr":
+        probe = current
+        while probe != base_dir and probe.parent != probe:
+            if is_series_subfolder(probe.name):
+                current = probe.parent
+            probe = probe.parent
+        # Also collapse an episode-release subfolder directly inside a show folder
+        # when the parent folder's name appears inside the release folder name
+        if (
+            current != base_dir
+            and current.parent != base_dir
+            and EPISODE_RELEASE_RE.search(current.name)
+        ):
+            parent_norm = re.sub(r"[^a-z0-9]+", " ", current.parent.name.lower()).strip()
+            curr_norm = re.sub(r"[^a-z0-9]+", " ", current.name.lower()).strip()
+            if len(parent_norm) >= 3 and parent_norm in curr_norm:
+                current = current.parent
+
     while current != base_dir and is_sub(current.name):
         current = current.parent
     return current

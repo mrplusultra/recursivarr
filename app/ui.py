@@ -348,6 +348,7 @@ UI_HTML = """<!DOCTYPE html>
           <option value="missing">Not in Arr (Ready + Needs Match)</option>
           <option value="would_import">Ready to Import</option>
           <option value="verify">Title Only — Verify</option>
+          <option value="misplaced">Possible Misplaced</option>
           <option value="skipped">Needs Match (Skipped)</option>
           <option value="already_in_arr">Already in Arr</option>
           <option value="imported">Imported</option>
@@ -743,6 +744,35 @@ UI_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- MOVE FOLDER MODAL (WORKS LIVE IF :rw, OR GIVES COPYABLE MV COMMAND IF :ro) -->
+  <div class="modal-backdrop" id="move-item-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Move Media Folder</span>
+        <button class="sm" onclick="closeModal('move-item-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="field" style="margin-bottom:10px;">
+          <label>Current Folder Path</label>
+          <div id="mv-src-display" class="mono" style="font-size:12px;color:var(--text);word-break:break-all;"></div>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>Destination Category / Parent Folder</label>
+          <div class="input-row">
+            <input id="mv-dest" type="text" list="mounted-paths-list" placeholder="/tv/animation/western animation or /movies/action" />
+            <button type="button" class="sm" onclick="openFolderBrowser('mv-dest')">Browse...</button>
+          </div>
+          <div class="help">Moves the folder directly if mounted <code>:rw</code>, or generates a safe Unraid <code>mv</code> command if mounted <code>:ro</code>.</div>
+        </div>
+        <div id="mv-feedback"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('move-item-modal')">Cancel</button>
+        <button class="primary" onclick="submitMoveItem()">Move Folder</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SEARCH & MATCH MODAL (USES RADARR/SONARR LOOKUP — NO EXTRA API KEYS) -->
   <div class="modal-backdrop" id="search-match-modal">
     <div class="modal wide">
@@ -1105,6 +1135,8 @@ UI_HTML = """<!DOCTYPE html>
           if (it.status !== 'would_import' && it.status !== 'skipped') return false;
         } else if (statusFilter === 'verify') {
           if (it.match_confidence !== 'title_only') return false;
+        } else if (statusFilter === 'misplaced') {
+          if (!it.misplaced_warning) return false;
         } else if (statusFilter !== 'all' && it.status !== statusFilter) {
           return false;
         }
@@ -1153,7 +1185,7 @@ UI_HTML = """<!DOCTYPE html>
       }
 
       // Compute quick status counts across currently selected Arr & Library filters
-      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, skipped: 0, already_in_arr: 0 };
+      const counts = { all: 0, missing: 0, would_import: 0, verify: 0, misplaced: 0, skipped: 0, already_in_arr: 0 };
       for (const r of results) {
         if (activeArrFilter !== 'all' && r.arr_type !== activeArrFilter) continue;
         for (const it of (r.items || [])) {
@@ -1163,6 +1195,7 @@ UI_HTML = """<!DOCTYPE html>
           if (it.status === 'skipped') { counts.skipped++; counts.missing++; }
           if (it.status === 'already_in_arr') counts.already_in_arr++;
           if (it.match_confidence === 'title_only') counts.verify++;
+          if (it.misplaced_warning) counts.misplaced++;
         }
       }
       if (pillsEl) {
@@ -1172,6 +1205,7 @@ UI_HTML = """<!DOCTYPE html>
           ['would_import', `Ready to Import (${counts.would_import})`],
           ['skipped', `Needs Match (${counts.skipped})`],
           ['verify', `Verify (${counts.verify})`],
+          ...(counts.misplaced > 0 ? [['misplaced', `Misplaced (${counts.misplaced})`]] : []),
           ['already_in_arr', `Already in Arr (${counts.already_in_arr})`],
         ];
         pillsEl.innerHTML = '<span style="font-size:12px;color:var(--muted);margin-right:4px;">Status:</span>' +
@@ -1250,6 +1284,7 @@ UI_HTML = """<!DOCTYPE html>
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
                         ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">Search...</button>` : ''}
                       </div>
+                      ${it.misplaced_warning ? `<div style="font-size:11px;color:#f5b942;margin-top:3px;">&#9888; ${esc(it.misplaced_warning)} <button class="sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button></div>` : ''}
                       ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
                       ${showFixControls && !isMultiMovieWarn ? `
                         <div class="fix-inline" style="flex-wrap:wrap;">
@@ -1270,10 +1305,10 @@ UI_HTML = """<!DOCTYPE html>
                     <td>${renderTags(it.tags)}</td>
                     <td style="white-space:nowrap;">
                       ${statusPill(it.status)}
-                      <div style="margin-top:5px;">
+                      <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap;">
                         ${(it.status === 'imported' || it.status === 'already_in_arr')
                           ? `<button class="sm danger" onclick="removeItemFromArr('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.title || it.folder_name)}', true)">Remove from Arr</button>`
-                          : `<button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
+                          : `<button class="sm" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button><button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
                       </div>
                     </td>
                   </tr>`;
@@ -1840,6 +1875,44 @@ UI_HTML = """<!DOCTYPE html>
           </tr>`).join('')}</tbody>
         </table>` : '<div class="empty">No media folders found at that path.</div>'}
       `;
+    }
+
+    let mvSourcePath = '';
+
+    function openMoveModal(arrPath) {
+      mvSourcePath = arrPath;
+      document.getElementById('mv-src-display').textContent = arrPath;
+      document.getElementById('mv-dest').value = '';
+      document.getElementById('mv-feedback').innerHTML = '';
+      openModal('move-item-modal');
+      setTimeout(() => document.getElementById('mv-dest').focus(), 60);
+    }
+
+    async function submitMoveItem() {
+      const dest = document.getElementById('mv-dest').value.trim();
+      const fb = document.getElementById('mv-feedback');
+      if (!dest) { fb.innerHTML = '<div class="notice err">Pick or enter a destination parent folder.</div>'; return; }
+      fb.innerHTML = '<div class="notice">Moving folder...</div>';
+      const resp = await fetch('/api/move-item', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ source_path: mvSourcePath, dest_parent: dest })
+      });
+      const data = await resp.json();
+      if (!data.ok) {
+        fb.innerHTML = `<div class="notice err">${esc(data.error || 'Move failed')}</div>`;
+        return;
+      }
+      if (data.moved) {
+        closeModal('move-item-modal');
+        pollUntilDone();
+      } else if (data.read_only) {
+        fb.innerHTML = `<div class="notice">
+          <strong>Media volume is mounted Read-Only (<code>:ro</code>)</strong> for safety. Run this command on Unraid (or change <code>:ro</code> to <code>:rw</code> on your container mounts to enable 1-click moves):
+          <pre class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;font-size:11px;">${esc(data.command)}</pre>
+          <button class="sm" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(data.command))})">Copy Command</button>
+        </div>`;
+      }
     }
 
     let smContext = null;

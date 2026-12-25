@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import shutil
 import signal
 import sys
 import threading
@@ -628,6 +630,50 @@ class ScannerRunner:
                         item["status"] = "imported"
         return res
 
+    def move_item(
+        self,
+        source_path: str,
+        dest_parent: str,
+    ) -> dict[str, Any]:
+        src = Path(source_path.strip())
+        dst_dir = Path(dest_parent.strip())
+        if not src.exists() or not src.is_dir():
+            raise ValueError(f"Source folder does not exist in container: {src}")
+        if not dst_dir.exists() or not dst_dir.is_dir():
+            raise ValueError(f"Destination folder does not exist in container: {dst_dir}")
+        target = dst_dir / src.name
+        if target.resolve() == src.resolve():
+            raise ValueError("Source and destination are the same folder")
+        if target.exists():
+            raise ValueError(f"Destination already exists: {target}")
+        shell_cmd = f'mv "{src}" "{dst_dir}/"'
+        if not os.access(src.parent, os.W_OK) or not os.access(dst_dir, os.W_OK):
+            return {
+                "moved": False,
+                "read_only": True,
+                "command": shell_cmd,
+                "source": str(src),
+                "target": str(target),
+            }
+        try:
+            shutil.move(str(src), str(target))
+        except OSError as exc:
+            return {
+                "moved": False,
+                "read_only": True,
+                "error": str(exc),
+                "command": shell_cmd,
+                "source": str(src),
+                "target": str(target),
+            }
+        self._log_event("ok", f"Moved folder '{src}' -> '{target}'.")
+        return {
+            "moved": True,
+            "read_only": False,
+            "source": str(src),
+            "target": str(target),
+        }
+
     def remove_item(
         self, instance_name: str, arr_path: str, ignore: bool = True
     ) -> dict[str, Any]:
@@ -834,6 +880,15 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                         tags=data.get("tags") or [],
                     )
                     self._send_json(200, {"ok": True, "imported": res})
+                elif parsed.path == "/api/move-item":
+                    data = self._read_json()
+                    res = runner.move_item(
+                        source_path=str(data.get("source_path", "")),
+                        dest_parent=str(data.get("dest_parent", "")),
+                    )
+                    if res.get("moved"):
+                        runner.trigger_scan(dry_run_override=True)
+                    self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/remove-item":
                     data = self._read_json()
                     res = runner.remove_item(

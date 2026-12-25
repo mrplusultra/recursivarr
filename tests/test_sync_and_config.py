@@ -613,6 +613,52 @@ def test_reboot_and_year_mismatch_protection_with_candidates(tmp_path: Path) -> 
     assert match4 is not None and conf4 == "title_only"
 
 
+def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -> None:
+    from app.config import PathMapping
+    from app.scanner import scan_library
+    from app.sync import _detect_misplaced_warning
+
+    # Nested episode release folders inside Season 04 must roll up to Ted Lasso
+    tv = tmp_path / "tv"
+    ep1 = tv / "live action" / "drama" / "Ted Lasso" / "Season 04" / "www.UIndex.org - Ted Lasso S04E04 2160p" / "ep.mkv"
+    ep2 = tv / "live action" / "drama" / "Ted Lasso" / "Season 04" / "www.UIndex.org - Ted Lasso S04E08 2160p" / "ep.mkv"
+    ep1.parent.mkdir(parents=True)
+    ep2.parent.mkdir(parents=True)
+    ep1.write_text("x", encoding="utf-8")
+    ep2.write_text("x", encoding="utf-8")
+
+    scan = scan_library(str(tv), "sonarr")
+    all_media = [m for ms in scan.media_folders.values() for m in ms]
+    assert len(all_media) == 1
+    assert all_media[0].endswith("/Ted Lasso")
+
+    # TV show inside /movies triggers misplaced warning
+    movies = tmp_path / "movies"
+    jet = movies / "action" / "Jet Storm" / "Season 01" / "Jet.Storm.S01E01.mkv"
+    jet.parent.mkdir(parents=True)
+    jet.write_text("x", encoding="utf-8")
+    inst_radarr = InstanceConfig(
+        name="radarr", type="radarr", url="http://localhost:7878", api_key="k",
+        paths=(PathMapping(scan_path=str(movies), arr_path="/movies"),),
+    )
+    warn_tv = _detect_misplaced_warning(
+        str(movies / "action" / "Jet Storm"), "/movies/action/Jet Storm", "Movies", "radarr", inst_radarr, None
+    )
+    assert "TV show inside Movies" in warn_tv
+
+    # Western cartoon (Ben 10) inside /tv/anime triggers category mismatch warning
+    inst_sonarr = InstanceConfig(
+        name="sonarr", type="sonarr", url="http://localhost:8989", api_key="k",
+        paths=(PathMapping(scan_path=str(tv), arr_path="/tv"),),
+    )
+    warn_cat = _detect_misplaced_warning(
+        str(tv), "/tv/anime/Ben 10", "Anime (TV)", "sonarr", inst_sonarr,
+        {"title": "Ben 10", "genres": ["Animation", "Action"], "originalLanguage": {"name": "English"}},
+    )
+    assert "inside Anime folder" in warn_cat
+
+
+
 
 
 

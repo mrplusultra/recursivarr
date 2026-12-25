@@ -139,6 +139,71 @@ def _detect_quality(names: list[str]) -> str:
     return " ".join(parts) if parts else "Unknown"
 
 
+_EPISODE_FILE_RE = re.compile(r"\b(?:s\d{1,2}e\d{1,3}|\d{1,2}x\d{2})\b", re.IGNORECASE)
+
+
+def _detect_misplaced_warning(
+    local_media_dir: str,
+    arr_media_path: str,
+    library_label: str,
+    arr_type: str,
+    instance: InstanceConfig,
+    match: dict[str, Any] | None,
+) -> str:
+    """Detect likely misplaced content (TV show in Movies, Movie in TV, or Anime/Western/Live-Action mismatch)."""
+    import os
+    from app.scanner import is_sample_file, is_series_subfolder
+
+    has_season_dir = False
+    episode_files = 0
+    total_video_files = 0
+    try:
+        for _root, dirs, files in os.walk(local_media_dir):
+            if any(is_series_subfolder(d) for d in dirs):
+                has_season_dir = True
+            for fname in files:
+                if not fname.lower().endswith(instance.video_extensions):
+                    continue
+                if instance.ignore_samples and is_sample_file(fname):
+                    continue
+                total_video_files += 1
+                if _EPISODE_FILE_RE.search(fname):
+                    episode_files += 1
+    except OSError:
+        pass
+
+    if arr_type == "radarr" and (has_season_dir or episode_files >= 2):
+        return "Possible TV show inside Movies folder (contains season/episode files)"
+
+    if arr_type == "sonarr" and match is None and not has_season_dir and episode_files == 0 and total_video_files == 1:
+        return "Possible movie inside TV folder (single non-episode file, no TV match)"
+
+    if match:
+        genres = {str(g).strip().lower() for g in (match.get("genres") or []) if g}
+        series_type = str(match.get("seriesType") or "").strip().lower()
+        orig_lang_raw = match.get("originalLanguage")
+        if isinstance(orig_lang_raw, dict):
+            orig_lang = str(orig_lang_raw.get("name") or orig_lang_raw.get("code") or "").strip().lower()
+        else:
+            orig_lang = str(orig_lang_raw or "").strip().lower()
+        is_japanese = orig_lang in ("japanese", "ja", "jpn")
+        is_anime_meta = ("anime" in genres) or (series_type == "anime") or (is_japanese and "animation" in genres)
+        is_animation_meta = ("animation" in genres) or is_anime_meta
+
+        ctx = f"{arr_media_path} {library_label}".lower()
+        if "anime" in ctx and (genres or orig_lang):
+            if not is_anime_meta and (not is_japanese):
+                return "Category mismatch: inside Anime folder, but metadata is not Anime/Japanese"
+        elif ("live action" in ctx or "live-action" in ctx) and genres:
+            if is_animation_meta:
+                return "Category mismatch: Animation/Anime title detected inside Live Action folder"
+        elif "western animation" in ctx and (genres or orig_lang):
+            if is_anime_meta:
+                return "Category mismatch: Anime/Japanese title detected inside Western Animation folder"
+
+    return ""
+
+
 def _inspect_media_files(local_media_dir: str, instance: InstanceConfig) -> dict[str, Any]:
     """Collect total video file size, file count, and detected quality for a media folder."""
     import os
@@ -807,6 +872,14 @@ def _auto_import_media(
 
             try:
                 match, match_conf, skip_reason, candidates = _lookup_folder(client, folder_name, instance.type)
+                misplaced = _detect_misplaced_warning(
+                    local_media_dir=local_media_dir,
+                    arr_media_path=arr_media_path,
+                    library_label=library_label,
+                    arr_type=instance.type,
+                    instance=instance,
+                    match=match,
+                )
                 if not match:
                     logger.warning(
                         "[%s] %s for '%s' (%d candidates) — skipping import",
@@ -830,6 +903,7 @@ def _auto_import_media(
                             "match_confidence": "",
                             "candidates": candidates,
                             "reason": skip_reason,
+                            "misplaced_warning": misplaced,
                             "status": "skipped",
                         }
                     )
@@ -888,6 +962,7 @@ def _auto_import_media(
                             "tags": item_tags,
                             "match_confidence": match_conf,
                             "candidates": candidates,
+                            "misplaced_warning": misplaced,
                             "status": "would_import",
                         }
                     )
