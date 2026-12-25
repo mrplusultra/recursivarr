@@ -1891,6 +1891,9 @@ UI_HTML = """<!DOCTYPE html>
         auto_tag_from_folders: document.getElementById('edit-conn-auto-tag').checked,
         tag_file_name: document.getElementById('edit-conn-tag-file').value.trim(),
         tags: document.getElementById('edit-conn-tags').value.trim(),
+        ensure_base_root: existing ? existing.ensure_base_root : true,
+        monitored: existing ? existing.monitored : true,
+        search_on_add: existing ? existing.search_on_add : false,
         scan_now: true,
       };
       const resp = await fetch('/api/instances', {
