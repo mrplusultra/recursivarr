@@ -63,7 +63,25 @@ class ArrClient:
             json=json_body,
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            detail = ""
+            try:
+                err_body = resp.json()
+                if isinstance(err_body, list):
+                    msgs = [
+                        f"{e.get('propertyName', '')}: {e.get('errorMessage', '')}".strip(": ")
+                        for e in err_body
+                        if isinstance(e, dict) and (e.get("errorMessage") or e.get("message"))
+                    ]
+                    detail = "; ".join(msgs)
+                elif isinstance(err_body, dict):
+                    detail = str(err_body.get("message") or err_body.get("errorMessage") or "")
+            except Exception:
+                detail = (resp.text or "").strip()[:300]
+            msg = f"{resp.status_code} {resp.reason} for {url}"
+            if detail:
+                msg = f"{msg} — {detail}"
+            raise requests.HTTPError(msg, response=resp)
         if resp.status_code == 204 or not resp.content:
             return None
         return resp.json()
@@ -133,7 +151,8 @@ class ArrClient:
         tags: list[int] | None = None,
     ) -> dict[str, Any]:
         payload = dict(lookup_item)
-        payload.pop("id", None)
+        for k in ("id", "movieFile", "statistics", "hasFile", "sizeOnDisk", "added"):
+            payload.pop(k, None)
         payload.update(
             {
                 "title": lookup_item["title"],
@@ -163,8 +182,11 @@ class ArrClient:
         tags: list[int] | None = None,
     ) -> dict[str, Any]:
         payload = dict(lookup_item)
-        payload.pop("id", None)
+        for k in ("id", "statistics", "nextAiring", "previousAiring", "added"):
+            payload.pop(k, None)
         payload.setdefault("languageProfileId", 1)
+        if not payload.get("seriesType"):
+            payload["seriesType"] = "standard"
         payload.update(
             {
                 "title": lookup_item["title"],

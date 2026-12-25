@@ -1052,7 +1052,17 @@ def import_single_item(
     profile_id = _resolve_quality_profile_id(client, instance.quality_profile)
     tag_ids = client.ensure_tags(tags or []) if tags else []
     norm_path = normalize_arr_path(arr_path)
-    norm_root = normalize_arr_path(root_folder)
+    norm_root = normalize_arr_path(root_folder) if root_folder else ""
+    try:
+        arr_roots = [normalize_arr_path(rf["path"]) for rf in client.get_root_folders() if rf.get("path")]
+    except Exception:
+        arr_roots = []
+    if arr_roots and (not norm_root or norm_root not in arr_roots):
+        matching = [r for r in arr_roots if norm_path == r or norm_path.startswith(r.rstrip("/") + "/")]
+        if matching:
+            norm_root = max(matching, key=len)
+        elif not norm_root:
+            norm_root = arr_roots[0]
 
     if instance.type == "radarr":
         client.add_movie(

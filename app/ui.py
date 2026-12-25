@@ -1230,6 +1230,11 @@ UI_HTML = """<!DOCTYPE html>
       const statusFilter = document.getElementById('status-filter')?.value || 'all';
       const el = document.getElementById('discovered-container');
       const pillsEl = document.getElementById('status-pills-bar');
+      // Never wipe table DOM while user is interacting with a dropdown/input inside it (e.g. during live scan polling)
+      const active = document.activeElement;
+      if (active && el.contains(active) && (active.tagName === 'SELECT' || active.tagName === 'INPUT')) {
+        return;
+      }
       const prevScrolls = {};
       el.querySelectorAll('.table-scroll[data-inst]').forEach(s => {
         prevScrolls[s.getAttribute('data-inst')] = s.scrollTop;
@@ -1330,8 +1335,9 @@ UI_HTML = """<!DOCTYPE html>
                             ? '<span class="pill amber" style="font-size:10px;">Title Only &mdash; Verify</span>'
                             : ''));
                   const cands = it.candidates || [];
-                  const showFixControls = it.status === 'skipped' || it.match_confidence === 'title_only';
+                  const showFixControls = it.status === 'skipped';
                   const isMultiMovieWarn = it.reason && it.reason.includes('separate movie files');
+                  const searchBtnLabel = it.status === 'skipped' ? 'Search...' : 'Change Match...';
                   return `<tr>
                     <td>${canSelect ? `<input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleItem('${esc(r.instance)}', '${esc(it.arr_path)}', this.checked)" />` : ''}</td>
                     <td>
@@ -1340,7 +1346,7 @@ UI_HTML = """<!DOCTYPE html>
                         ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
                         ${confBadge}
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
-                        ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">Search...</button>` : ''}
+                        ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">${searchBtnLabel}</button>` : ''}
                       </div>
                       ${it.misplaced_warning ? `<div style="font-size:11px;color:#f5b942;margin-top:3px;">&#9888; ${esc(it.misplaced_warning)} <button class="sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button></div>` : ''}
                       ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
