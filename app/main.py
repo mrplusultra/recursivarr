@@ -237,7 +237,7 @@ class ScannerRunner:
         self.activity_log: list[dict[str, str]] = []
         self._reschedule_only: bool = False
         self._once_mode: bool = False
-        self._folder_snapshot: set[str] | None = None
+        self._folder_snapshot: dict[str, set[str]] | None = None
         self._load_scan_cache()
 
     def _cache_path(self) -> Path:
@@ -279,24 +279,26 @@ class ScannerRunner:
         except Exception as exc:
             logger.warning("Could not save scan cache %s: %s", cp, exc)
 
-    def _snapshot_folders(self) -> set[str]:
-        """Lightweight snapshot of all subdirectories under configured scan paths for new-content watching."""
-        found: set[str] = set()
+    def _snapshot_folders(self) -> dict[str, set[str]]:
+        """Lightweight per-library snapshot of subdirectories under configured scan paths for Auto-Watch."""
+        by_lib: dict[str, set[str]] = {}
         for inst in self.config.instances:
             for pm in inst.paths:
+                lib = pm.library or inst.name
                 base = pm.scan_path
                 if not os.path.isdir(base):
                     continue
+                bucket = by_lib.setdefault(lib, set())
                 try:
                     for root, dirs, _files in os.walk(base):
                         dirs[:] = [
                             d for d in dirs
                             if not d.startswith(".") and d.lower() not in ("_unpack", "_failed", "_inter", "@eadir", "#recycle")
                         ]
-                        found.add(root)
+                        bucket.add(root)
                 except OSError:
                     continue
-        return found
+        return by_lib
 
     def _compute_next_run(self, now: datetime | None = None) -> datetime | None:
         import calendar
@@ -1716,6 +1718,7 @@ class ScannerRunner:
 
             # Wait in bounded slices so auto-watch and schedule edits respond promptly
             should_scan = False
+            watch_changed_libs: list[str] = []
             while not self._stop_event.is_set():
                 now_local = datetime.now().astimezone()
                 if nxt is not None and now_local >= nxt:
@@ -1752,11 +1755,20 @@ class ScannerRunner:
                     if self._folder_snapshot is None:
                         self._folder_snapshot = cur_snap
                     else:
-                        new_dirs = cur_snap - self._folder_snapshot
-                        if new_dirs:
+                        changed_libs: list[str] = []
+                        total_new = 0
+                        for lib, cur_dirs in cur_snap.items():
+                            prev_dirs = self._folder_snapshot.get(lib, set())
+                            new_dirs = cur_dirs - prev_dirs
+                            if new_dirs:
+                                changed_libs.append(lib)
+                                total_new += len(new_dirs)
+                        if changed_libs:
                             self._folder_snapshot = cur_snap
-                            self._log_event("info", f"Auto-Watch detected {len(new_dirs)} new folder(s) — starting scan")
-                            logger.info("Auto-Watch detected %d new folder(s) — starting scan.", len(new_dirs))
+                            libs_str = ", ".join(changed_libs)
+                            self._log_event("info", f"Auto-Watch detected {total_new} new folder(s) in [{libs_str}] — scanning changed library only")
+                            logger.info("Auto-Watch detected %d new folder(s) in [%s] — scanning changed library only.", total_new, libs_str)
+                            watch_changed_libs = changed_libs
                             should_scan = True
                             break
 
@@ -1768,11 +1780,17 @@ class ScannerRunner:
                 self._pending_selected = None
                 self._pending_library = None
                 if self.config.instances:
-                    self.run_once(
-                        dry_run_override=override,
-                        selected_by_instance=selected,
-                        library_filter=lib_filter,
-                    )
+                    if watch_changed_libs and lib_filter is None and selected is None:
+                        for changed_lib in watch_changed_libs:
+                            if self._stop_event.is_set():
+                                break
+                            self.run_once(dry_run_override=override, library_filter=changed_lib)
+                    else:
+                        self.run_once(
+                            dry_run_override=override,
+                            selected_by_instance=selected,
+                            library_filter=lib_filter,
+                        )
                     if self.config.watch_new_content:
                         self._folder_snapshot = self._snapshot_folders()
 
@@ -1804,6 +1822,20 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
             parsed = urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
                 self._send_html(200, UI_HTML)
+            elif parsed.path in ("/favicon.svg", "/icon.png"):
+                asset_name = "icon.svg" if parsed.path == "/favicon.svg" else "icon.png"
+                ctype = "image/svg+xml" if asset_name.endswith(".svg") else "image/png"
+                asset_file = Path(__file__).resolve().parent.parent / "assets" / asset_name
+                if asset_file.is_file():
+                    body = asset_file.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self._send_json(404, {"error": "icon not found"})
             elif parsed.path == "/health":
                 self._send_json(200, {"status": "ok", "version": __version__})
             elif parsed.path == "/status":

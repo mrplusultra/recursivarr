@@ -7,13 +7,13 @@
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support/>
-  <Project/>
+  <Support>https://github.com/mrplusultra/recursivarr/issues</Support>
+  <Project>https://github.com/mrplusultra/recursivarr</Project>
   <Overview>Recursivarr recursively scans deeply nested media libraries (movies and TV shows at any subfolder depth) and imports them directly into Radarr and Sonarr without creating extra root folders. Configure connections via the Web UI (port 8787) or environment variables.</Overview>
   <Category>MediaApp:Video MediaApp:Other Tools:</Category>
   <WebUI>http://[IP]:[PORT:8787]/</WebUI>
   <TemplateURL/>
-  <Icon/>
+  <Icon>https://raw.githubusercontent.com/mrplusultra/recursivarr/main/assets/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>

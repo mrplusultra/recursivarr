@@ -10,6 +10,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY assets ./assets
+
+LABEL org.opencontainers.image.title="Recursivarr" \
+      org.opencontainers.image.description="Recursive deep-folder media scanner and direct importer for Radarr & Sonarr" \
+      org.opencontainers.image.source="https://github.com/mrplusultra/recursivarr" \
+      net.unraid.docker.icon="https://raw.githubusercontent.com/mrplusultra/recursivarr/main/assets/icon.png" \
+      net.unraid.docker.webui="http://[IP]:[PORT:8787]/"
 
 EXPOSE 8787
 

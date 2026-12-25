@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="55%" stop-color="#312E81"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="folder1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#3730A3"/>
+    </linearGradient>
+    <linearGradient id="folder2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+    <linearGradient id="folder3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded *arr badge -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
+  <rect x="34" y="34" width="444" height="444" rx="102" fill="none" stroke="url(#ring)" stroke-width="10" stroke-opacity="0.85"/>
+
+  <!-- Subtle radar rings -->
+  <circle cx="256" cy="256" r="184" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-opacity="0.16" stroke-dasharray="10 10"/>
+  <circle cx="256" cy="256" r="134" fill="none" stroke="#818CF8" stroke-width="2.5" stroke-opacity="0.22"/>
+
+  <!-- Recursive Depth Layer 1 (outer folder) -->
+  <g filter="url(#shadow)">
+    <path d="M96 146 C96 130 109 118 125 118 H196 L220 144 H360 C376 144 388 156 388 172 V328 C388 344 376 356 360 356 H125 C109 356 96 344 96 328 Z" fill="url(#folder1)" stroke="#818CF8" stroke-width="5"/>
+  </g>
+
+  <!-- Recursive Depth Layer 2 (mid nested folder) -->
+  <g filter="url(#shadow)">
+    <path d="M136 186 C136 172 148 160 162 160 H226 L248 184 H386 C400 184 412 196 412 210 V356 C412 370 400 382 386 382 H162 C148 382 136 370 136 356 Z" fill="url(#folder2)" stroke="#A5B4FC" stroke-width="5"/>
+  </g>
+
+  <!-- Recursive Depth Layer 3 (deepest active media folder) -->
+  <g filter="url(#shadow)">
+    <path d="M178 228 C178 214 190 202 204 202 H262 L282 224 H406 C420 224 432 236 432 250 V382 C432 396 420 408 406 408 H204 C190 408 178 396 178 382 Z" fill="url(#folder3)" stroke="#E0F2FE" stroke-width="5"/>
+  </g>
+
+  <!-- Recursive sync arrows + center media play node inside deepest folder -->
+  <g transform="translate(305, 316)">
+    <path d="M -46 -12 A 48 48 0 0 1 38 -28" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
+    <polygon points="44,-44 48,-10 18,-22" fill="#FFFFFF"/>
+    <path d="M 46 12 A 48 48 0 0 1 -38 28" fill="none" stroke="#E0F2FE" stroke-width="12" stroke-linecap="round"/>
+    <polygon points="-44,44 -48,10 -18,22" fill="#E0F2FE"/>
+    <!-- Center play triangle (media) -->
+    <polygon points="-10,-16 20,0 -10,16" fill="#0F172A"/>
+  </g>
+
+  <!-- Recursive tree connector dots on top-left -->
+  <g stroke="#38BDF8" stroke-width="6" stroke-linecap="round" fill="none" opacity="0.95">
+    <path d="M116 144 V288 H162"/>
+    <path d="M116 218 H150"/>
+  </g>
+  <circle cx="116" cy="144" r="9" fill="#38BDF8"/>
+  <circle cx="152" cy="218" r="8" fill="#A5B4FC"/>
+  <circle cx="164" cy="288" r="8" fill="#FFFFFF"/>
+</svg>
