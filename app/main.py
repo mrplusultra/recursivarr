@@ -541,6 +541,54 @@ class ScannerRunner:
         )
         return summary.to_dict()
 
+    def lookup_media(self, instance_name: str, term: str) -> dict[str, Any]:
+        inst = next(
+            (i for i in self.config.instances if i.name.lower() == instance_name.lower()),
+            None,
+        )
+        if inst is None:
+            raise ValueError(f"Instance '{instance_name}' not found")
+        clean_term = term.strip()
+        if not clean_term:
+            return {"arr_type": inst.type, "results": []}
+        client = ArrClient(
+            url=inst.url,
+            api_key=inst.api_key,
+            arr_type=inst.type,
+            timeout=self.config.request_timeout,
+        )
+        raw = client.lookup_media(clean_term) or []
+        id_field = "tmdbId" if inst.type == "radarr" else "tvdbId"
+        results: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for item in raw:
+            ext_id = item.get(id_field)
+            if not ext_id or int(ext_id) in seen:
+                continue
+            seen.add(int(ext_id))
+            poster = ""
+            for img in item.get("images") or []:
+                if isinstance(img, dict) and img.get("coverType") == "poster":
+                    poster = str(img.get("remoteUrl") or img.get("url") or "")
+                    break
+            overview = str(item.get("overview") or "").strip()
+            if len(overview) > 220:
+                overview = overview[:217].rstrip() + "..."
+            results.append(
+                {
+                    "id": int(ext_id),
+                    "title": str(item.get("title") or ""),
+                    "year": item.get("year"),
+                    "overview": overview,
+                    "status": str(item.get("status") or ""),
+                    "network": str(item.get("network") or item.get("studio") or ""),
+                    "poster": poster,
+                }
+            )
+            if len(results) >= 15:
+                break
+        return {"arr_type": inst.type, "results": results}
+
     def fix_match(
         self,
         instance_name: str,
@@ -756,6 +804,13 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                         selected_by_instance=selected_by_instance,
                     )
                     self._send_json(202, {"status": "scan triggered", "dry_run": dry_override})
+                elif parsed.path == "/api/lookup":
+                    data = self._read_json()
+                    res = runner.lookup_media(
+                        instance_name=str(data.get("instance", "")),
+                        term=str(data.get("term", "")),
+                    )
+                    self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/fix-match":
                     data = self._read_json()
                     res = runner.fix_match(

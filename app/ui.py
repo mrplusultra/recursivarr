@@ -732,6 +732,30 @@ UI_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- SEARCH & MATCH MODAL (USES RADARR/SONARR LOOKUP — NO EXTRA API KEYS) -->
+  <div class="modal-backdrop" id="search-match-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span id="sm-title">Search &amp; Match</span>
+        <button class="sm" onclick="closeModal('search-match-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="sm-path" class="mono" style="font-size:12px;color:var(--muted);margin-bottom:10px;word-break:break-all;"></div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input id="sm-query" type="text" style="flex:1;" placeholder="Search by title, alternate/Japanese name, year, or tmdb:/tvdb:/imdb: ID..." onkeydown="if(event.key==='Enter') runManualLookup()" />
+          <button class="primary" onclick="runManualLookup()">Search</button>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:10px;">
+          Powered directly by your connected Radarr/Sonarr lookup API &mdash; no TMDB or TVDB API key required.
+        </div>
+        <div id="sm-results" style="max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('search-match-modal')">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- CONFIRM IMPORT MODAL -->
   <div class="modal-backdrop" id="import-modal">
     <div class="modal">
@@ -1120,6 +1144,7 @@ UI_HTML = """<!DOCTYPE html>
                         ${it.year ? `<span style="color:var(--muted);">(${esc(it.year)})</span>` : ''}
                         ${confBadge}
                         ${extUrl ? `<a href="${extUrl}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${r.arr_type === 'radarr' ? 'TMDB' : 'TVDB'}:${esc(it.external_id)} &#8599;</a>` : ''}
+                        ${(it.status !== 'imported' && it.status !== 'already_in_arr' && !isMultiMovieWarn) ? `<button class="sm" style="padding:2px 7px;font-size:11px;" onclick="openSearchMatchModal('${esc(r.instance)}', '${esc(r.arr_type)}', '${esc(it.folder_name)}', '${esc(it.arr_path)}', '${esc(it.root_folder)}', ${esc(JSON.stringify(it.tags || []))})">Search...</button>` : ''}
                       </div>
                       ${it.reason ? `<div style="font-size:11px;color:#f58a7e;margin-top:3px;">${esc(it.reason)}</div>` : ''}
                       ${showFixControls && !isMultiMovieWarn ? `
@@ -1707,6 +1732,91 @@ UI_HTML = """<!DOCTYPE html>
           </tr>`).join('')}</tbody>
         </table>` : '<div class="empty">No media folders found at that path.</div>'}
       `;
+    }
+
+    let smContext = null;
+
+    function openSearchMatchModal(instanceName, arrType, folderName, arrPath, rootFolder, tags) {
+      smContext = { instanceName, arrType, folderName, arrPath, rootFolder, tags: tags || [] };
+      document.getElementById('sm-title').textContent = `Search ${arrType === 'radarr' ? 'Radarr (TMDB)' : 'Sonarr (TVDB)'} — ${folderName}`;
+      document.getElementById('sm-path').textContent = arrPath;
+      document.getElementById('sm-query').value = folderName;
+      document.getElementById('sm-results').innerHTML = '';
+      openModal('search-match-modal');
+      runManualLookup();
+      setTimeout(() => document.getElementById('sm-query').focus(), 60);
+    }
+
+    async function runManualLookup() {
+      if (!smContext) return;
+      const term = document.getElementById('sm-query').value.trim();
+      const box = document.getElementById('sm-results');
+      if (!term) { box.innerHTML = '<div class="empty">Type a title, year, or ID to search.</div>'; return; }
+      box.innerHTML = '<div class="notice">Searching via your ' + esc(smContext.instanceName) + ' instance...</div>';
+      try {
+        const resp = await fetch('/api/lookup', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ instance: smContext.instanceName, term })
+        });
+        const data = await resp.json();
+        if (!data.ok) {
+          box.innerHTML = `<div class="notice err">${esc(data.error || 'Search failed')}</div>`;
+          return;
+        }
+        const results = data.results || [];
+        if (!results.length) {
+          box.innerHTML = '<div class="empty">No results found. Try a shorter title, alternate/romaji name, or an ID like <code>tmdb:12345</code> / <code>tvdb:12345</code> / <code>imdb:tt1234567</code>.</div>';
+          return;
+        }
+        const idLabel = data.arr_type === 'radarr' ? 'TMDB' : 'TVDB';
+        box.innerHTML = results.map(r => {
+          const link = data.arr_type === 'radarr'
+            ? `https://www.themoviedb.org/movie/${encodeURIComponent(r.id)}`
+            : `https://thetvdb.com/dereferrer/series/${encodeURIComponent(r.id)}`;
+          return `<div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);">
+            <div style="display:flex;gap:10px;min-width:0;flex:1;">
+              ${r.poster ? `<img src="${esc(r.poster)}" alt="" style="width:44px;height:66px;object-fit:cover;border-radius:4px;flex-shrink:0;background:var(--bg);" onerror="this.style.display='none'" />` : ''}
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong>${esc(r.title)}</strong>
+                  ${r.year ? `<span style="color:var(--muted);">(${esc(r.year)})</span>` : ''}
+                  <a href="${link}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;">${idLabel}:${esc(r.id)} &#8599;</a>
+                  ${r.network ? `<span class="chip">${esc(r.network)}</span>` : ''}
+                </div>
+                ${r.overview ? `<div style="font-size:12px;color:var(--muted);margin-top:4px;line-height:1.4;">${esc(r.overview)}</div>` : ''}
+              </div>
+            </div>
+            <button class="sm primary" style="flex-shrink:0;" onclick="selectSearchMatch('${esc(r.id)}', this)">Select &amp; Import</button>
+          </div>`;
+        }).join('');
+      } catch (e) {
+        box.innerHTML = `<div class="notice err">Search error: ${esc(e.message)}</div>`;
+      }
+    }
+
+    async function selectSearchMatch(extId, btn) {
+      if (!smContext) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Importing...'; }
+      const resp = await fetch('/api/fix-match', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          instance: smContext.instanceName,
+          arr_path: smContext.arrPath,
+          root_folder: smContext.rootFolder,
+          external_id: String(extId),
+          tags: smContext.tags || [],
+        })
+      });
+      const data = await resp.json();
+      if (data.ok) {
+        closeModal('search-match-modal');
+        await refreshStatus();
+      } else {
+        if (btn) { btn.disabled = false; btn.textContent = 'Select & Import'; }
+        alert('Import failed: ' + (data.error || 'Unknown error'));
+      }
     }
 
     async function submitFixMatch(instanceName, arrPath, rootFolder, inputId, tags) {
