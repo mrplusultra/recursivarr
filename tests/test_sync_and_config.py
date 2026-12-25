@@ -684,6 +684,24 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     assert len(radarr_media) == 1
     assert radarr_media[0].endswith("/Kuroko's Basketball - Last Game [2017]")
 
+    # Split loose multi-movie collection folder into per-movie subfolders (moving matching .srt sidecars)
+    bond = movies / "action" / "007 James Bond Collection"
+    bond.mkdir(parents=True)
+    (bond / "Dr. No (1962) 1080p BluRay.mkv").write_text("x", encoding="utf-8")
+    (bond / "Dr. No (1962) 1080p BluRay.en.srt").write_text("s", encoding="utf-8")
+    (bond / "Goldfinger (1964) 1080p BluRay.mkv").write_text("x", encoding="utf-8")
+    sp_prev = runner.split_movie_folder(str(bond), dry_run=True)
+    assert sp_prev["movie_count"] == 2
+    assert sp_prev["count"] == 3
+    sp_done = runner.split_movie_folder(str(bond), dry_run=False)
+    assert sp_done["split"] is True
+    assert (bond / "Dr No (1962)" / "Dr. No (1962) 1080p BluRay.mkv").is_file() or any(
+        (bond / sub / "Dr. No (1962) 1080p BluRay.en.srt").is_file() for sub in sp_done["subfolders"]
+    )
+    assert any(
+        (bond / sub / "Goldfinger (1964) 1080p BluRay.mkv").is_file() for sub in sp_done["subfolders"]
+    )
+
 
 
 

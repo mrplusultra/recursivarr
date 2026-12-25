@@ -920,6 +920,103 @@ class ScannerRunner:
             "command": command,
         }
 
+    def split_movie_folder(self, folder_path: str, dry_run: bool = True) -> dict[str, Any]:
+        """Split loose movie files in a collection folder into per-movie subfolders (with matching subtitles/NFO)."""
+        import re as _re
+        from app.sync import STACKED_PART_RE, _EDITION_NOISE_RE, _clean_lookup_term
+
+        root = Path(folder_path.strip())
+        if not root.exists() or not root.is_dir():
+            raise ValueError(f"Folder does not exist in container: {root}")
+
+        sidecar_exts = (".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".nfo", ".jpg", ".jpeg", ".png")
+        direct_files = sorted([p for p in root.iterdir() if p.is_file()], key=lambda p: p.name.lower())
+        video_files = [
+            p for p in direct_files
+            if p.suffix.lower() in DEFAULT_VIDEO_EXTS and not is_sample_file(p.name)
+        ]
+
+        def _subfolder_for_video(vpath: Path) -> str:
+            raw = STACKED_PART_RE.sub("", vpath.stem).strip()
+            cleaned = _EDITION_NOISE_RE.sub("", raw).strip()
+            cleaned = _clean_lookup_term(cleaned)
+            cleaned = _re.sub(r'[\\/:*?"<>|]+', " ", cleaned).strip(" -._")
+            return cleaned or vpath.stem
+
+        video_groups: list[tuple[Path, str]] = [(vf, _subfolder_for_video(vf)) for vf in video_files]
+        assigned: set[Path] = set()
+        actions: list[dict[str, str]] = []
+        subfolders_ordered: list[str] = []
+        seen_subs: set[str] = set()
+
+        for vf, sub_name in video_groups:
+            if sub_name not in seen_subs:
+                seen_subs.add(sub_name)
+                subfolders_ordered.append(sub_name)
+            target_dir = root / sub_name
+            actions.append({"from": str(vf), "to": str(target_dir / vf.name), "subfolder": sub_name})
+            assigned.add(vf)
+            v_stem_lower = vf.stem.lower()
+            for sf in direct_files:
+                if sf in assigned or sf.suffix.lower() not in sidecar_exts:
+                    continue
+                if sf.stem.lower() == v_stem_lower or sf.stem.lower().startswith(v_stem_lower + "."):
+                    actions.append({"from": str(sf), "to": str(target_dir / sf.name), "subfolder": sub_name})
+                    assigned.add(sf)
+
+        shell_lines: list[str] = []
+        for sub_name in subfolders_ordered:
+            shell_lines.append(f'mkdir -p "{root / sub_name}"')
+        for act in actions:
+            shell_lines.append(f'mv -n "{act["from"]}" "{Path(act["to"]).parent}/"')
+
+        writable = os.access(root, os.W_OK)
+        command = "\n".join(shell_lines)
+        if dry_run or not actions:
+            return {
+                "split": False,
+                "dry_run": True,
+                "read_only": not writable,
+                "movie_count": len(subfolders_ordered),
+                "count": len(actions),
+                "subfolders": subfolders_ordered,
+                "actions": actions,
+                "command": command,
+            }
+        if not writable:
+            return {
+                "split": False,
+                "dry_run": False,
+                "read_only": True,
+                "movie_count": len(subfolders_ordered),
+                "count": len(actions),
+                "subfolders": subfolders_ordered,
+                "actions": actions,
+                "command": command,
+            }
+
+        moved_count = 0
+        for sub_name in subfolders_ordered:
+            (root / sub_name).mkdir(parents=True, exist_ok=True)
+        for act in actions:
+            src_f = Path(act["from"])
+            dst_f = Path(act["to"])
+            if dst_f.exists():
+                continue
+            shutil.move(str(src_f), str(dst_f))
+            moved_count += 1
+        self._log_event("ok", f"Split {moved_count} file(s) into {len(subfolders_ordered)} subfolder(s) inside '{root}'.")
+        return {
+            "split": True,
+            "dry_run": False,
+            "read_only": False,
+            "movie_count": len(subfolders_ordered),
+            "count": moved_count,
+            "subfolders": subfolders_ordered,
+            "actions": actions,
+            "command": command,
+        }
+
     def move_item(
         self,
         source_path: str,
@@ -1214,6 +1311,15 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                     )
                     if res.get("flattened"):
                         runner.trigger_scan(dry_run_override=True)
+                    self._send_json(200, {"ok": True, **res})
+                elif parsed.path == "/api/split-folder":
+                    data = self._read_json()
+                    res = runner.split_movie_folder(
+                        folder_path=str(data.get("folder_path", "")),
+                        dry_run=bool(data.get("dry_run", True)),
+                    )
+                    if res.get("split"):
+                        runner.trigger_scan()
                     self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/move-item":
                     data = self._read_json()

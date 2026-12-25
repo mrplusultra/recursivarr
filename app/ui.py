@@ -196,7 +196,9 @@ UI_HTML = """<!DOCTYPE html>
     .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
     .check-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
 
-    textarea, input[type="text"], input[type="password"], input[type="url"], select {
+    .tab:focus { outline: none; }
+    .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    textarea, input[type="text"], input[type="password"], input[type="url"], input[type="number"], select {
       background: #14171f; color: var(--text); border: 1px solid var(--border);
       border-radius: 7px; padding: 8px 10px; font-size: 13px;
     }
@@ -758,6 +760,24 @@ UI_HTML = """<!DOCTYPE html>
       <div class="modal-foot">
         <button onclick="closeModal('flatten-modal')">Close</button>
         <button class="primary" id="fl-apply-btn" style="display:none;" onclick="applyFlattenFolder()">Flatten Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SPLIT MULTI-MOVIE COLLECTION MODAL -->
+  <div class="modal-backdrop" id="split-modal">
+    <div class="modal wide">
+      <div class="modal-head">
+        <span>Split Loose Movies into Subfolders</span>
+        <button class="sm" onclick="closeModal('split-modal')">Close</button>
+      </div>
+      <div class="modal-body">
+        <div id="sp-path" class="mono" style="font-size:12px;color:var(--muted);margin-bottom:10px;word-break:break-all;"></div>
+        <div id="sp-body"></div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeModal('split-modal')">Close</button>
+        <button class="primary" id="sp-apply-btn" style="display:none;" onclick="applySplitFolder()">Split into Subfolders</button>
       </div>
     </div>
   </div>
@@ -1372,7 +1392,7 @@ UI_HTML = """<!DOCTYPE html>
                       <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap;">
                         ${(it.status === 'imported' || it.status === 'already_in_arr')
                           ? `${r.arr_type === 'sonarr' ? `<button class="sm" onclick="openEpisodeMapper('${esc(r.instance)}', '${esc(it.arr_path)}')">Map Episodes</button>` : ''}<button class="sm" onclick="openRenameModal('${esc(r.instance)}', '${esc(it.arr_path)}')">Rename</button><button class="sm" onclick="openFlattenModal('${esc(it.arr_path)}')">Flatten</button><button class="sm danger" onclick="removeItemFromArr('${esc(r.instance)}', '${esc(it.arr_path)}', '${esc(it.title || it.folder_name)}', true)">Remove</button>`
-                          : `<button class="sm" onclick="openFlattenModal('${esc(it.arr_path)}')">Flatten</button><button class="sm" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button><button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
+                          : `${isMultiMovieWarn ? `<button class="sm primary" onclick="openSplitModal('${esc(it.arr_path)}')">Split Subfolders</button>` : ''}<button class="sm" onclick="openFlattenModal('${esc(it.arr_path)}')">Flatten</button><button class="sm" onclick="openMoveModal('${esc(it.arr_path)}')">Move...</button><button class="sm" onclick="ignoreSingleItem('${esc(r.instance)}', '${esc(it.arr_path)}')">Ignore</button>`}
                       </div>
                     </td>
                   </tr>`;
@@ -1998,6 +2018,65 @@ UI_HTML = """<!DOCTYPE html>
         pollUntilDone();
       } else {
         document.getElementById('fl-body').innerHTML = `<div class="notice err">${esc(data.error || 'Could not flatten folder')}</div>`;
+      }
+    }
+
+    let spFolderPath = '';
+    async function openSplitModal(arrPath) {
+      spFolderPath = arrPath;
+      document.getElementById('sp-path').textContent = arrPath;
+      document.getElementById('sp-apply-btn').style.display = 'none';
+      document.getElementById('sp-body').innerHTML = '<div class="notice">Inspecting loose movie files...</div>';
+      openModal('split-modal');
+      const resp = await fetch('/api/split-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ folder_path: arrPath, dry_run: true })
+      });
+      const data = await resp.json();
+      const box = document.getElementById('sp-body');
+      if (!data.ok) {
+        box.innerHTML = `<div class="notice err">${esc(data.error || 'Failed to inspect folder')}</div>`;
+        return;
+      }
+      const actions = data.actions || [];
+      if (!actions.length) {
+        box.innerHTML = '<div class="notice ok">No loose movie files to split in this folder.</div>';
+        return;
+      }
+      const rows = actions.slice(0, 80).map(a =>
+        `<div class="mono" style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border);word-break:break-all;">
+          <span style="color:#f58a7e;">${esc(a.from)}</span><br/>&rarr; <span style="color:#4ade80;">${esc(a.to)}</span>
+        </div>`
+      ).join('');
+      if (data.read_only) {
+        box.innerHTML = `<div class="notice">
+          Ready to split <strong>${actions.length}</strong> file(s) into <strong>${data.movie_count}</strong> movie subfolder(s) (matching subtitles &amp; NFOs move together). Because your media mount is Read-Only (<code>:ro</code>), copy and run this safe script on Unraid (or mount <code>:rw</code> for 1-click split):
+          <pre class="mono" style="margin:8px 0 6px;padding:8px;background:var(--bg);border-radius:6px;overflow-x:auto;max-height:180px;font-size:11px;">${esc(data.command)}</pre>
+          <button class="sm" onclick="navigator.clipboard?.writeText(${esc(JSON.stringify(data.command))})">Copy Script</button>
+        </div><div style="max-height:200px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
+      } else {
+        box.innerHTML = `<div class="notice">Ready to create <strong>${data.movie_count}</strong> movie subfolder(s) and move <strong>${actions.length}</strong> file(s) (matching subtitles &amp; NFOs included; existing files are never overwritten):</div>
+          <div style="max-height:280px;overflow-y:auto;margin-top:8px;">${rows}</div>`;
+        document.getElementById('sp-apply-btn').style.display = 'inline-block';
+      }
+    }
+
+    async function applySplitFolder() {
+      const btn = document.getElementById('sp-apply-btn');
+      btn.disabled = true; btn.textContent = 'Splitting...';
+      const resp = await fetch('/api/split-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ folder_path: spFolderPath, dry_run: false })
+      });
+      const data = await resp.json();
+      btn.disabled = false; btn.textContent = 'Split into Subfolders';
+      if (data.ok && data.split) {
+        closeModal('split-modal');
+        pollUntilDone();
+      } else {
+        document.getElementById('sp-body').innerHTML = `<div class="notice err">${esc(data.error || 'Could not split folder')}</div>`;
       }
     }
 
