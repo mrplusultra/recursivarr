@@ -1541,11 +1541,16 @@ UI_HTML = """<!DOCTYPE html>
             <thead><tr><th>Library</th><th>Scan Path</th><th>Root Folder</th><th>Profile / Tags</th><th></th></tr></thead>
             <tbody>
               ${paths.map(p => {
-                const effRoot = p.root_folder || p.arr_path || '';
-                const warn = getLibraryPathWarning(p.scan_path, effRoot);
+                const effArr = p.arr_path || p.scan_path || '';
+                const effRoot = p.root_folder || effArr;
+                const warn = getLibraryPathWarning(effArr, effRoot);
+                const arrDiff = p.arr_path && p.arr_path !== p.scan_path;
                 return `<tr>
                   <td><strong>${esc(p.library || p.scan_path)}</strong></td>
-                  <td class="mono">${esc(p.scan_path)}</td>
+                  <td class="mono">
+                    ${esc(p.scan_path)}
+                    ${arrDiff ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">Arr: ${esc(p.arr_path)}</div>` : ''}
+                  </td>
                   <td class="mono">
                     ${esc(effRoot)}
                     ${warn ? `<div style="margin-top:4px;font-family:inherit;font-size:11px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1782,16 +1787,13 @@ UI_HTML = """<!DOCTYPE html>
       return segs.length ? '/' + segs[0] : '';
     }
 
-    function getLibraryPathWarning(scanPath, rootFolder) {
-      const sp = String(scanPath || '').trim().replace(/\\/+$/, '');
+    function getLibraryPathWarning(arrPath, rootFolder) {
+      const ap = String(arrPath || '').trim().replace(/\\/+$/, '');
       const rf = String(rootFolder || '').trim().replace(/\\/+$/, '');
-      if (!sp || !rf) return null;
-      const top = getTopLevelRoot(sp);
-      if (sp !== rf && !sp.startsWith(rf + '/')) {
-        return { level: 'err', msg: `Root ${rf} does not contain ${sp}`, fix: top };
-      }
-      if (top && rf !== top && rf.split('/').filter(Boolean).length > 1) {
-        return { level: 'warn', msg: `Nested root (prefer ${top})`, fix: top };
+      if (!ap || !rf) return null;
+      const top = getTopLevelRoot(ap);
+      if (ap !== rf && !ap.startsWith(rf + '/')) {
+        return { level: 'err', msg: `Root ${rf} does not contain ${ap}`, fix: top };
       }
       return null;
     }
