@@ -545,6 +545,82 @@ class ScannerRunner:
                 logger.warning("Could not persist config deletion: %s", exc)
         return removed, persisted
 
+    def verify_library(self, data: dict[str, Any]) -> dict[str, Any]:
+        instance_name = str(data.get("instance", "")).strip()
+        inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
+        arr_url = str(data.get("url", "")).strip() or (inst.url if inst else "")
+        arr_key = str(data.get("api_key", "")).strip() or (inst.api_key if inst else "")
+        label = (inst.name if inst else instance_name or "ARR").upper()
+        if not arr_url or not arr_key:
+            raise ValueError(f"Instance '{instance_name}' not found and no URL/API key provided")
+        sp = str(data.get("scan_path", "")).strip().rstrip("/")
+        ap = str(data.get("arr_path", "")).strip().rstrip("/") or sp
+        rf = str(data.get("root_folder", "")).strip().rstrip("/") or ap
+        qp = str(data.get("quality_profile", "")).strip()
+
+        checks: list[dict[str, str]] = []
+        # 1. Scan Path inside Recursivarr
+        if sp and os.path.isdir(sp):
+            try:
+                entries = [e for e in os.listdir(sp) if not e.startswith(".")]
+                checks.append({"level": "ok", "text": f"Scan Path exists in Recursivarr: {sp} ({len(entries)} entries)"})
+            except OSError as exc:
+                checks.append({"level": "err", "text": f"Scan Path unreadable: {sp} ({exc})"})
+        else:
+            checks.append({"level": "err", "text": f"Scan Path does not exist inside Recursivarr: {sp or '(blank)'}"})
+
+        # 2. Arr Path inside Arr Root Folder
+        if rf and ap and (ap == rf or ap.startswith(rf + "/")):
+            checks.append({"level": "ok", "text": f"Arr Path ({ap}) is inside Root Folder ({rf})"})
+        else:
+            checks.append({"level": "err", "text": f"Arr Path ({ap or '(blank)'}) is NOT inside Root Folder ({rf or '(blank)'})"})
+
+        # 3. Live check against Sonarr/Radarr root folders & quality profiles
+        arr_roots: list[str] = []
+        suggested_root = ""
+        suggested_arr_path = ""
+        try:
+            client = ArrClient(arr_url, arr_key, timeout=min(self.config.request_timeout, 15))
+            rfs = client.get_root_folders()
+            arr_roots = [str(r.get("path", "")).rstrip("/") for r in rfs if r.get("path")]
+            if rf in arr_roots:
+                checks.append({"level": "ok", "text": f"Root Folder '{rf}' exists in {label}"})
+            elif arr_roots:
+                checks.append({
+                    "level": "err",
+                    "text": f"Root Folder '{rf}' is NOT registered in {label} (registered: {', '.join(arr_roots)})",
+                })
+                # Suggest matching Arr root + Arr path based on scan_path's first segment (e.g. /tv/live action -> /data/media/tv/live action)
+                sp_parts = [p for p in sp.split("/") if p]
+                if sp_parts:
+                    first_seg = sp_parts[0].lower()
+                    match_root = next((r for r in arr_roots if r.rstrip("/").split("/")[-1].lower() == first_seg), arr_roots[0])
+                    suggested_root = match_root
+                    rest = "/".join(sp_parts[1:])
+                    suggested_arr_path = f"{match_root}/{rest}" if rest else match_root
+            else:
+                checks.append({"level": "warn", "text": f"No root folders registered in {label} yet"})
+
+            if qp:
+                profs = client.get_quality_profiles()
+                p_names = {str(p.get("name", "")).lower(): str(p.get("name", "")) for p in profs}
+                p_ids = {str(p.get("id", "")) for p in profs}
+                if qp.lower() in p_names or qp in p_ids:
+                    checks.append({"level": "ok", "text": f"Quality Profile '{qp}' exists in {label}"})
+                else:
+                    checks.append({"level": "err", "text": f"Quality Profile '{qp}' not found in {label}"})
+        except Exception as exc:
+            checks.append({"level": "err", "text": f"Could not reach {label} ({arr_url}): {exc}"})
+
+        all_good = all(c["level"] == "ok" for c in checks)
+        return {
+            "all_good": all_good,
+            "checks": checks,
+            "arr_roots": arr_roots,
+            "suggested_root": suggested_root,
+            "suggested_arr_path": suggested_arr_path,
+        }
+
     def add_library_path(self, data: dict[str, Any]) -> tuple[InstanceConfig, bool]:
         instance_name = str(data.get("instance", "")).strip()
         inst = next((i for i in self.config.instances if i.name.lower() == instance_name.lower()), None)
@@ -1376,6 +1452,10 @@ def _start_http_server(runner: ScannerRunner, port: int) -> ThreadingHTTPServer:
                 elif parsed.path == "/api/cancel-scan":
                     cancelled = runner.cancel_scan()
                     self._send_json(200, {"ok": True, "cancelled": cancelled})
+                elif parsed.path == "/api/verify-library":
+                    data = self._read_json()
+                    res = runner.verify_library(data)
+                    self._send_json(200, {"ok": True, **res})
                 elif parsed.path == "/api/lookup":
                     data = self._read_json()
                     res = runner.lookup_media(

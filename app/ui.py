@@ -727,6 +727,8 @@ UI_HTML = """<!DOCTYPE html>
         </div>
       </div>
       <div class="modal-foot">
+        <button type="button" onclick="verifyEditLibrary()">Verify Paths</button>
+        <div style="flex:1;"></div>
         <button onclick="closeModal('edit-lib-modal')">Cancel</button>
         <button class="primary" onclick="saveEditLibrary()">Save Changes &amp; Scan</button>
       </div>
@@ -1020,7 +1022,10 @@ UI_HTML = """<!DOCTYPE html>
             <div>App</div><div>Library Name</div><div>Scan Path</div><div>Arr Root</div><div>Tags</div><div></div>
           </div>
           <div id="wiz-libs-container"></div>
-          <button type="button" class="sm" onclick="wizAddLibraryRow('', '', '', '')">+ Add Another Library</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+            <button type="button" class="sm" onclick="wizAddLibraryRow('', '', '', '')">+ Add Another Library</button>
+            <button type="button" class="sm primary" onclick="wizVerifyAllLibraries()">Verify All Paths</button>
+          </div>
         </div>
 
         <!-- STEP 3: TAGS & DEFAULTS -->
@@ -1862,6 +1867,62 @@ UI_HTML = """<!DOCTYPE html>
       document.getElementById('edit-lib-feedback').innerHTML = '';
       checkEditLibPathWarning();
       openModal('edit-lib-modal');
+    }
+
+    async function verifyEditLibrary() {
+      const fb = document.getElementById('edit-lib-feedback');
+      fb.innerHTML = '<div class="notice">Checking Scan Path and live Arr root folders...</div>';
+      const sp = document.getElementById('edit-lib-scan').value.trim();
+      const ap = (document.getElementById('edit-lib-arr')?.value || '').trim();
+      const rf = document.getElementById('edit-lib-root').value.trim();
+      const qp = document.getElementById('edit-lib-profile').value.trim();
+      try {
+        const resp = await fetch('/api/verify-library', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            instance: document.getElementById('edit-lib-instance').value,
+            scan_path: sp,
+            arr_path: ap,
+            root_folder: rf,
+            quality_profile: qp,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          fb.innerHTML = `<div class="notice err">${esc(data.error || 'Verification failed')}</div>`;
+          return;
+        }
+        const rows = (data.checks || []).map(c => {
+          const icon = c.level === 'ok' ? '&#10003;' : (c.level === 'warn' ? '&#9888;' : '&#10007;');
+          const color = c.level === 'ok' ? 'var(--ok)' : (c.level === 'warn' ? 'var(--warn)' : 'var(--err)');
+          return `<div style="margin:3px 0;color:${color};font-size:12px;"><strong>${icon}</strong> ${esc(c.text)}</div>`;
+        }).join('');
+        let fixHtml = '';
+        if (!data.all_good && data.suggested_root) {
+          fixHtml = `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="sm primary" onclick="applyVerifiedLibrarySuggestion(${esc(JSON.stringify(data.suggested_root))}, ${esc(JSON.stringify(data.suggested_arr_path || data.suggested_root))})">Auto-Fill Root (${esc(data.suggested_root)}) &amp; Arr Path</button>
+          </div>`;
+        } else if (!data.all_good && (data.arr_roots || []).length) {
+          fixHtml = `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:11px;color:var(--muted);">Use Arr Root:</span>
+            ${data.arr_roots.map(r => `<button type="button" class="sm" onclick="document.getElementById('edit-lib-root').value=${esc(JSON.stringify(r))};checkEditLibPathWarning();verifyEditLibrary();">${esc(r)}</button>`).join('')}
+          </div>`;
+        }
+        fb.innerHTML = `<div class="notice ${data.all_good ? 'ok' : 'err'}">
+          <div style="font-weight:600;margin-bottom:4px;">${data.all_good ? 'All checks passed — ready to save &amp; scan!' : 'Path issues found:'}</div>
+          ${rows}${fixHtml}
+        </div>`;
+      } catch (e) {
+        fb.innerHTML = `<div class="notice err">Verify error: ${esc(String(e))}</div>`;
+      }
+    }
+
+    function applyVerifiedLibrarySuggestion(rootPath, arrPath) {
+      document.getElementById('edit-lib-root').value = rootPath || '';
+      document.getElementById('edit-lib-arr').value = arrPath || '';
+      checkEditLibPathWarning();
+      verifyEditLibrary();
     }
 
     async function saveEditLibrary() {
@@ -2952,6 +3013,68 @@ UI_HTML = """<!DOCTYPE html>
       `;
     }
 
+    let wizLastSuggestions = [];
+
+    async function wizVerifyAllLibraries() {
+      collectWizLibraries();
+      const fb = document.getElementById('wiz-lib-feedback');
+      if (!wizLibraries.length) {
+        fb.innerHTML = '<div class="notice err">Add at least one library row first.</div>';
+        return;
+      }
+      fb.innerHTML = '<div class="notice">Verifying all library paths against Radarr/Sonarr...</div>';
+      wizLastSuggestions = [];
+      const htmlLines = [];
+      let allOk = true;
+      for (let i = 0; i < wizLibraries.length; i++) {
+        const lib = wizLibraries[i];
+        const app = wizApps.find(a => a.name === lib.app) || wizApps[0] || {};
+        try {
+          const resp = await fetch('/api/verify-library', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              instance: lib.app || app.name || '',
+              url: app.url || '',
+              api_key: app.api_key || '',
+              scan_path: lib.scan_path || '',
+              arr_path: lib.arr_path || '',
+              root_folder: lib.root_folder || '',
+            }),
+          });
+          const data = await resp.json();
+          if (!data.all_good) allOk = false;
+          if (!data.all_good && data.suggested_root) {
+            wizLastSuggestions.push({ idx: i, root: data.suggested_root, arr_path: data.suggested_arr_path || data.suggested_root });
+          }
+          const badge = data.all_good ? '<span style="color:var(--ok);">&#10003;</span>' : '<span style="color:var(--err);">&#10007;</span>';
+          const detail = (data.checks || []).filter(c => c.level !== 'ok').map(c => esc(c.text)).join(' · ') || 'All checks passed';
+          htmlLines.push(`<div style="margin:3px 0;font-size:12px;">${badge} <strong>${esc(lib.library || lib.scan_path)}</strong> (${esc((lib.app || '').toUpperCase())}): ${detail}</div>`);
+        } catch (e) {
+          allOk = false;
+          htmlLines.push(`<div style="margin:3px 0;font-size:12px;color:var(--err);">&#10007; <strong>${esc(lib.library || lib.scan_path)}</strong>: ${esc(String(e))}</div>`);
+        }
+      }
+      const fixBtn = wizLastSuggestions.length
+        ? `<div style="margin-top:8px;"><button type="button" class="sm primary" onclick="wizApplySuggestedPaths()">Auto-Fill ${wizLastSuggestions.length} Mismatched Root(s) &amp; Arr Path(s)</button></div>`
+        : '';
+      fb.innerHTML = `<div class="notice ${allOk ? 'ok' : 'err'}">
+        <div style="font-weight:600;margin-bottom:4px;">${allOk ? 'All library paths verified!' : 'Some library paths need adjustment:'}</div>
+        ${htmlLines.join('')}${fixBtn}
+      </div>`;
+    }
+
+    function wizApplySuggestedPaths() {
+      for (const s of wizLastSuggestions) {
+        if (wizLibraries[s.idx]) {
+          wizLibraries[s.idx].root_folder = s.root;
+          wizLibraries[s.idx].arr_path = s.arr_path;
+        }
+      }
+      renderWizLibraries();
+      wizVerifyAllLibraries();
+    }
+
     async function wizSave(addAnother) {
       collectWizLibraries();
       const fb = document.getElementById('wiz-finish-feedback');
@@ -2962,7 +3085,7 @@ UI_HTML = """<!DOCTYPE html>
         const paths = appLibs.length ? appLibs.map(l => ({
           library: l.library,
           scan_path: l.scan_path,
-          arr_path: l.scan_path,
+          arr_path: l.arr_path || l.scan_path,
           root_folder: l.root_folder,
           tags: l.tags ? l.tags.split(',').map(x => x.trim()).filter(Boolean) : []
         })) : [{
