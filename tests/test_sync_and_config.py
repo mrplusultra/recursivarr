@@ -922,3 +922,14 @@ def test_year_confirmed_subtitle_match_is_title_year() -> None:
         "sonarr",
     )
     assert match is not None and match["tvdbId"] == 219131 and conf == "title_year"
+
+
+def test_adjacent_year_subtitle_match_stays_title_only() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Infinite Stratos (2012)",
+        [{"title": "IS: Infinite Stratos", "year": 2011, "tvdbId": 219131}, {"title": "Infinite Ryvius", "year": 1999, "tvdbId": 72393}],
+        "sonarr",
+    )
+    assert match is not None and conf == "title_only"

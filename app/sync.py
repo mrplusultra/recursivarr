@@ -472,7 +472,7 @@ def _pick_best_match(
         ]
         if len(part_matches) == 1:
             part = part_matches[0]
-            conf = "title_year" if (target_year is not None and part.get("year") is not None) else "title_only"
+            conf = "title_year" if (target_year is not None and str(part.get("year")) == str(target_year)) else "title_only"
             return part, conf, None
 
     if len(results) == 1:
