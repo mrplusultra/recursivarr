@@ -794,3 +794,49 @@ def test_arr_file_health_and_plex_index_matching() -> None:
 
 
 
+
+
+def test_transient_lookup_failure_does_not_abort_scan(tmp_path: Path, monkeypatch: Any) -> None:
+    import requests
+
+    from app import arr_client
+
+    tv = tmp_path / "tv"
+    _touch(tv / "Anime" / "Attack on Titan" / "Season 01" / "S01E01.mkv")
+    _touch(tv / "Drama" / "Chernobyl" / "Chernobyl.S01E01.mkv")
+
+    monkeypatch.setattr(arr_client.time, "sleep", lambda _s: None)
+    real_request = requests.Session.request
+    calls: dict[str, int] = {}
+
+    def flaky_request(self: Any, method: str, url: str, **kwargs: Any) -> Any:
+        term = (kwargs.get("params") or {}).get("term", "")
+        if term:
+            calls[term] = calls.get(term, 0) + 1
+            if term == "Attack on Titan":
+                raise requests.ReadTimeout("read timed out")
+            if term == "Chernobyl" and calls[term] == 1:
+                raise requests.ConnectionError("connection reset")
+        return real_request(self, method, url, **kwargs)
+
+    mock = MockArrServer("sonarr")
+    try:
+        mock.root_folders.append({"id": 1, "path": "/tv"})
+        mock.lookup_map["Chernobyl"] = [{"title": "Chernobyl", "year": 2019, "tvdbId": 360893}]
+        monkeypatch.setattr(requests.Session, "request", flaky_request)
+        inst = InstanceConfig(
+            name="sonarr",
+            type="sonarr",
+            url=mock.url,
+            api_key="test-key",
+            scan_path=str(tv),
+            arr_path="/tv",
+            quality_profile="HD-1080p",
+        )
+        summary = sync_instance(inst, dry_run=False)
+        assert calls["Attack on Titan"] == 4
+        assert calls["Chernobyl"] == 2
+        assert len(summary.errors) == 1 and "Attack on Titan" in summary.errors[0]
+        assert [s["title"] for s in mock.series] == ["Chernobyl"]
+    finally:
+        mock.close()

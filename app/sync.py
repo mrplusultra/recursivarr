@@ -1192,7 +1192,7 @@ def _auto_import_media(
                     match.get(id_key),
                     item_tags,
                 )
-            except requests.HTTPError as exc:
+            except requests.RequestException as exc:
                 msg = f"Failed to import '{arr_media_path}': {exc}"
                 logger.error("[%s] %s", instance.name, msg)
                 summary.errors.append(msg)
