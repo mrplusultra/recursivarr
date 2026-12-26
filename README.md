@@ -32,12 +32,13 @@ Their v3 APIs, however, accept an explicit deep `path` for each movie or series 
 
 ## Unraid Setup
 
-1. Build the image on Unraid (or pull from a registry):
-   ```bash
-   docker build -t recursivarr:local .
-   ```
+Install **Recursivarr** from the **Apps** tab (Community Applications), or add the template manually from `unraid/recursivarr.xml`. It uses the published image `ghcr.io/mrplusultra/recursivarr:latest` and starts in Dry Run mode.
+
+To set the container up by hand instead:
+
+1. Pull the image (or build it locally with `docker build -t recursivarr:local .`).
 2. Add a new Docker container in Unraid with:
-   - **Repository**: `recursivarr:local`
+   - **Repository**: `ghcr.io/mrplusultra/recursivarr:latest`
    - **Paths** (Read Only):
      - `/mnt/user/data/media/movies` -> `/movies` (`ro`)
      - `/mnt/user/data/media/tv` -> `/tv` (`ro`)
@@ -81,3 +82,7 @@ docker run --rm \
   -e SONARR_API_KEY=your_sonarr_key \
   recursivarr:local --once --dry-run
 ```
+
+## License
+
+[MIT](LICENSE)
