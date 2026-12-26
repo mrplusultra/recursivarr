@@ -16,6 +16,8 @@ MOVIE_SUBFOLDERS: frozenset[str] = frozenset(
         "featureettes",
         "bonus",
         "bonus features",
+        "special features",
+        "previews",
         "bd menus",
         "bd menu's",
         "menus",
@@ -48,19 +50,29 @@ SERIES_EXTRA_SUBFOLDERS: frozenset[str] = MOVIE_SUBFOLDERS | frozenset(
         "ova",
         "ovas",
         "oad",
+        "sp",
+        "sps",
+        "nc",
+        "ncop",
+        "nced",
+        "oped",
+        "op ed",
+        "creditless",
+        "movies",
     }
 )
 
 SEASON_FOLDER_RE = re.compile(
-    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison|сезон)\s*0*\d+(?:(?:\s*[-–:(]|\s+)[^/]*)?"
+    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison|stagione|сезон)\s*0*\d+(?:(?:\s*[-–:(]|\s+)[^/]*)?"
     r"|s0*\d{1,3}(?:\s*[-–:(][^/]*)?)$",
     re.IGNORECASE,
 )
-EMBEDDED_SEASON_RE = re.compile(r"\b(?:(?:season|staffel|temporada|saison|сезон)\s*0*\d+|s\d{1,3})\b", re.IGNORECASE)
+EMBEDDED_SEASON_RE = re.compile(r"\b(?:(?:season|staffel|temporada|saison|stagione|сезон)\s*0*\d+|s\d{1,3})\b", re.IGNORECASE)
 NUMBERED_ARC_DIR_RE = re.compile(r"^\d{1,2}\s*[.\-)]\s+\S+")
 EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
-SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$)", re.IGNORECASE)
+SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$|^sample[._\-\s])", re.IGNORECASE)
+SERIES_EXTRA_DIR_RE = re.compile(r"^(?:specials?\s*\(.*\)|vol(?:ume)?\.?\s*\d{1,2})$", re.IGNORECASE)
 
 
 @dataclass
@@ -89,7 +101,7 @@ def is_movie_subfolder(dirname: str) -> bool:
 
 def is_series_subfolder(dirname: str) -> bool:
     cleaned = dirname.lower().strip()
-    if cleaned in SERIES_EXTRA_SUBFOLDERS:
+    if cleaned in SERIES_EXTRA_SUBFOLDERS or SERIES_EXTRA_DIR_RE.match(cleaned):
         return True
     return bool(SEASON_FOLDER_RE.match(cleaned))
 

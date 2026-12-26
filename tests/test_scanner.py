@@ -146,3 +146,14 @@ def test_season_folders_prefixed_with_show_name_roll_up(tmp_path: Path) -> None:
     assert is_show_season_folder("Doctor Who (2005) Season 1 1080p", "Doctor Who")
     assert not is_show_season_folder("Dragon Ball Z Season 1", "Dragon Ball")
     assert not is_show_season_folder("Star Wars The Clone Wars S01 1080p", "Star Wars")
+
+
+def test_sample_prefix_and_extra_folders() -> None:
+    from app.scanner import is_sample_file, is_series_subfolder
+
+    assert is_sample_file("sample-forrest.gump.1994.1080p.mkv")
+    assert is_sample_file("Movie.2014.sample.mkv")
+    assert not is_sample_file("Samples.of.Life.2010.mkv")
+    for name in ("Special Features", "SPs", "NC", "OPED", "Previews", "Specials (1998-2003)", "Vol 3", "Stagione 1", "Movies"):
+        assert is_series_subfolder(name), name
+    assert not is_series_subfolder("Kill Bill Vol 1")
