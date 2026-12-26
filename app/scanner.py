@@ -58,7 +58,6 @@ SERIES_EXTRA_SUBFOLDERS: frozenset[str] = MOVIE_SUBFOLDERS | frozenset(
         "oped",
         "op ed",
         "creditless",
-        "movies",
     }
 )
 
