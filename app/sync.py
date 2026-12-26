@@ -72,7 +72,7 @@ class SyncSummary:
 
 
 def _normalize_title(text: str) -> str:
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     return NON_ALNUM_RE.sub(" ", text.lower().replace("&", " and ")).strip()
 
 

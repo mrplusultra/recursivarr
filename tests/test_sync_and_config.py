@@ -893,3 +893,10 @@ def test_pick_best_match_handles_accents_year_suffix_and_subtitles() -> None:
         "sonarr",
     )
     assert match is not None and match["tvdbId"] == 1
+
+
+def test_curly_apostrophe_matches_straight_apostrophe() -> None:
+    from app.sync import _normalize_title
+
+    assert _normalize_title("Don\u2019t Look Up") == _normalize_title("Don't Look Up")
+    assert _normalize_title("Pok\u00e9mon") == "pokemon"
