@@ -98,7 +98,9 @@ def is_show_season_folder(dirname: str, show_name: str) -> bool:
     """'I Am Weasel - Season 1' or 'Show Season 2 S02 1080p WEB' inside the 'I Am Weasel' / 'Show' folder."""
     show = re.sub(r"[^a-z0-9]+", " ", show_name.lower()).strip()
     name = re.sub(r"[^a-z0-9]+", " ", dirname.lower()).strip()
-    return len(show) >= 3 and name.startswith(show + " ") and bool(EMBEDDED_SEASON_RE.search(dirname))
+    if len(show) < 3 or not name.startswith(show + " "):
+        return False
+    return bool(EMBEDDED_SEASON_RE.match(name[len(show):].strip()))
 
 
 def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> Path:
