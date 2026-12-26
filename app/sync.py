@@ -471,7 +471,9 @@ def _pick_best_match(
             and target_title in {_normalize_title(p) for p in _candidate_title(item).split(":")}
         ]
         if len(part_matches) == 1:
-            return part_matches[0], "title_only", None
+            part = part_matches[0]
+            conf = "title_year" if (target_year is not None and part.get("year") is not None) else "title_only"
+            return part, conf, None
 
     if len(results) == 1:
         only = results[0]
