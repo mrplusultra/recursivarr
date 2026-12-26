@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 YEAR_RE = re.compile(r"(?:\((\d{4})\)|\b((?:19|20)\d{2})\b)")
 NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+TRAILING_YEAR_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 TAG_ID_RE = re.compile(r"[\[{]\s*(tmdb|tvdb|imdb|tv)[-_:]?\s*(tt\d+|\d+)\s*[\]}]", re.IGNORECASE)
 STACKED_PART_RE = re.compile(r"[\s._-]+(?:cd|disc|disk|dvd|part|pt)[\s._-]*\d+$", re.IGNORECASE)
 RELEASE_NOISE_RE = re.compile(
@@ -70,7 +72,13 @@ class SyncSummary:
 
 
 def _normalize_title(text: str) -> str:
-    return NON_ALNUM_RE.sub(" ", text.lower()).strip()
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return NON_ALNUM_RE.sub(" ", text.lower().replace("&", " and ")).strip()
+
+
+def _candidate_title(item: dict[str, Any]) -> str:
+    """Lookup titles like 'Urusei Yatsura (2022)' carry the year; compare on the bare title."""
+    return TRAILING_YEAR_RE.sub("", item.get("title", "") or "")
 
 
 def _extract_id_lookup_term(folder_name: str, arr_type: str) -> str | None:
@@ -239,14 +247,14 @@ def _detect_misplaced_warning(
 ) -> str:
     """Detect likely misplaced content (TV show in Movies, Movie in TV, or Anime/Western/Live-Action mismatch)."""
     import os
-    from app.scanner import is_sample_file, is_series_subfolder
+    from app.scanner import MOVIE_SUBFOLDERS, is_sample_file, is_series_subfolder
 
     has_season_dir = False
     episode_files = 0
     total_video_files = 0
     try:
         for _root, dirs, files in os.walk(local_media_dir):
-            if any(is_series_subfolder(d) for d in dirs):
+            if any(is_series_subfolder(d) and d.lower().strip() not in MOVIE_SUBFOLDERS for d in dirs):
                 has_season_dir = True
             for fname in files:
                 if not fname.lower().endswith(instance.video_extensions):
@@ -424,18 +432,24 @@ def _pick_best_match(
 
     target_title, target_year = _parse_folder_title_year(folder_name)
     exact_matches: list[dict[str, Any]] = []
+    year_matches: list[dict[str, Any]] = []
     year_mismatches: list[dict[str, Any]] = []
 
     for item in results:
-        item_title = _normalize_title(item.get("title", ""))
+        item_title = _normalize_title(_candidate_title(item))
         item_year = item.get("year")
         if item_title == target_title:
             if target_year is not None:
                 if _year_compatible(target_year, item_year):
-                    return item, "title_year", None
-                year_mismatches.append(item)
+                    year_matches.append(item)
+                else:
+                    year_mismatches.append(item)
             else:
                 exact_matches.append(item)
+
+    if year_matches:
+        exact_year = [m for m in year_matches if str(m.get("year")) == str(target_year)]
+        return (exact_year or year_matches)[0], "title_year", None
 
     if target_year is not None and year_mismatches:
         years = ", ".join(str(m.get("year")) for m in year_mismatches if m.get("year"))
@@ -448,9 +462,22 @@ def _pick_best_match(
         years = ", ".join(str(m.get("year")) for m in exact_matches[:4] if m.get("year"))
         return None, "", f"Multiple shows/movies share this title ({years or len(exact_matches)}) — pick the right one"
 
+    # Folder named after one side of a "Main: Subtitle" lookup title, e.g. "Higehiro" or "Infinite Stratos"
+    if len(target_title.replace(" ", "")) >= 3 and any(c.isalpha() for c in target_title):
+        part_matches = [
+            item
+            for item in results
+            if _year_compatible(target_year, item.get("year"))
+            and target_title in {_normalize_title(p) for p in _candidate_title(item).split(":")}
+        ]
+        if len(part_matches) == 1:
+            part = part_matches[0]
+            conf = "title_year" if (target_year is not None and str(part.get("year")) == str(target_year)) else "title_only"
+            return part, conf, None
+
     if len(results) == 1:
         only = results[0]
-        only_title = _normalize_title(only.get("title", ""))
+        only_title = _normalize_title(_candidate_title(only))
         only_year = only.get("year")
         if not _year_compatible(target_year, only_year):
             return None, "", f"Year mismatch: folder has {target_year}, candidate is {only_year}"
@@ -1192,7 +1219,7 @@ def _auto_import_media(
                     match.get(id_key),
                     item_tags,
                 )
-            except requests.HTTPError as exc:
+            except requests.RequestException as exc:
                 msg = f"Failed to import '{arr_media_path}': {exc}"
                 logger.error("[%s] %s", instance.name, msg)
                 summary.errors.append(msg)

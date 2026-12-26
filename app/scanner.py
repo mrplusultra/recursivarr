@@ -16,6 +16,8 @@ MOVIE_SUBFOLDERS: frozenset[str] = frozenset(
         "featureettes",
         "bonus",
         "bonus features",
+        "special features",
+        "previews",
         "bd menus",
         "bd menu's",
         "menus",
@@ -48,17 +50,28 @@ SERIES_EXTRA_SUBFOLDERS: frozenset[str] = MOVIE_SUBFOLDERS | frozenset(
         "ova",
         "ovas",
         "oad",
+        "sp",
+        "sps",
+        "nc",
+        "ncop",
+        "nced",
+        "oped",
+        "op ed",
+        "creditless",
     }
 )
 
 SEASON_FOLDER_RE = re.compile(
-    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison)\s*0*\d+(?:\s*(?:[-–:]|\()[^/]+)?|s0*\d{1,3})$",
+    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison|stagione|сезон)\s*0*\d+(?:(?:\s*[-–:(]|\s+)[^/]*)?"
+    r"|s0*\d{1,3}(?:\s*[-–:(][^/]*)?)$",
     re.IGNORECASE,
 )
+EMBEDDED_SEASON_RE = re.compile(r"\b(?:(?:season|staffel|temporada|saison|stagione|сезон)\s*0*\d+|s\d{1,3})\b", re.IGNORECASE)
 NUMBERED_ARC_DIR_RE = re.compile(r"^\d{1,2}\s*[.\-)]\s+\S+")
 EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
-SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$)", re.IGNORECASE)
+SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$|^sample-)", re.IGNORECASE)
+SERIES_EXTRA_DIR_RE = re.compile(r"^(?:specials?\s*\(.*\)|vol(?:ume)?\.?\s*\d{1,2})$", re.IGNORECASE)
 
 
 @dataclass
@@ -87,9 +100,19 @@ def is_movie_subfolder(dirname: str) -> bool:
 
 def is_series_subfolder(dirname: str) -> bool:
     cleaned = dirname.lower().strip()
-    if cleaned in SERIES_EXTRA_SUBFOLDERS:
+    if cleaned in SERIES_EXTRA_SUBFOLDERS or SERIES_EXTRA_DIR_RE.match(cleaned):
         return True
     return bool(SEASON_FOLDER_RE.match(cleaned))
+
+
+def is_show_season_folder(dirname: str, show_name: str) -> bool:
+    """'I Am Weasel - Season 1' or 'Show Season 2 S02 1080p WEB' inside the 'I Am Weasel' / 'Show' folder."""
+    show = re.sub(r"[^a-z0-9]+", " ", show_name.lower()).strip()
+    name = re.sub(r"[^a-z0-9]+", " ", dirname.lower()).strip()
+    if len(show) < 3 or not name.startswith(show + " "):
+        return False
+    rest = re.sub(r"^(?:19|20)\d{2} ", "", name[len(show):].strip())
+    return bool(EMBEDDED_SEASON_RE.match(rest))
 
 
 def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> Path:
@@ -103,7 +126,7 @@ def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> 
     if arr_type == "sonarr":
         probe = current
         while probe != base_dir and probe.parent != probe:
-            if is_series_subfolder(probe.name):
+            if is_series_subfolder(probe.name) or is_show_season_folder(probe.name, probe.parent.name):
                 current = probe.parent
             probe = probe.parent
         # Also collapse an episode-release subfolder directly inside a show folder

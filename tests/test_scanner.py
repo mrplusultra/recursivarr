@@ -107,3 +107,55 @@ def test_numbered_seasons_and_multi_arc_shows(tmp_path: Path) -> None:
     assert result.media_folders[str((tv / "Anime").resolve())] == [
         str((tv / "Anime" / "Monogatari Series").resolve())
     ]
+
+
+def test_season_folders_with_titles_are_series_subfolders() -> None:
+    from app.scanner import is_series_subfolder
+
+    for name in (
+        "Season 01",
+        "Season 01 The Substitute Soul Reaper",
+        "Season 2 - The Entry",
+        "S01 (Blue Dragon Uncut)",
+        "S02",
+        "\u0421\u0435\u0437\u043e\u043d 1",
+    ):
+        assert is_series_subfolder(name), name
+    for name in ("Seasons", "Season of the Witch", "Bleach", "S01 Something Else", "Sons of Anarchy"):
+        assert not is_series_subfolder(name), name
+
+
+def test_season_folders_prefixed_with_show_name_roll_up(tmp_path: Path) -> None:
+    from app.scanner import is_show_season_folder
+
+    tv = tmp_path / "tv"
+    _touch(tv / "cartoons" / "I Am Weasel" / "I Am Weasel - Season 1" / "ep1.mkv")
+    _touch(tv / "cartoons" / "I Am Weasel" / "I Am Weasel - Season 2" / "ep1.mkv")
+    _touch(
+        tv / "cartoons" / "Shaggy and Scooby-Doo Get a Clue"
+        / "Shaggy and Scooby-Doo Get a Clue Season 1 S01 1080p AMZN WEB-DL" / "ep.mkv"
+    )
+    _touch(tv / "cartoons" / "Lone Show Season 1 S01 1080p" / "ep.mkv")
+
+    result = scan_library(str(tv), arr_type="sonarr")
+    found = {Path(p).name for paths in result.media_folders.values() for p in paths}
+    assert found == {"I Am Weasel", "Shaggy and Scooby-Doo Get a Clue", "Lone Show Season 1 S01 1080p"}
+
+    assert not is_show_season_folder("I Am Weasel Season Finale", "I Am Weasel")
+    assert not is_show_season_folder("Season 1", "TV")
+    assert is_show_season_folder("Doctor Who (2005) Season 1 1080p", "Doctor Who")
+    assert not is_show_season_folder("Dragon Ball Z Season 1", "Dragon Ball")
+    assert not is_show_season_folder("Star Wars The Clone Wars S01 1080p", "Star Wars")
+
+
+def test_sample_prefix_and_extra_folders() -> None:
+    from app.scanner import is_sample_file, is_series_subfolder
+
+    assert is_sample_file("sample-forrest.gump.1994.1080p.mkv")
+    assert is_sample_file("Movie.2014.sample.mkv")
+    assert not is_sample_file("Samples.of.Life.2010.mkv")
+    assert not is_sample_file("Sample.This.2012.1080p.mkv")
+    for name in ("Special Features", "SPs", "NC", "OPED", "Previews", "Specials (1998-2003)", "Vol 3", "Stagione 1"):
+        assert is_series_subfolder(name), name
+    assert not is_series_subfolder("Kill Bill Vol 1")
+    assert not is_series_subfolder("Movies")

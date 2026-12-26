@@ -646,6 +646,16 @@ def test_nested_season_release_folders_and_misplaced_detection(tmp_path: Path) -
     )
     assert "TV show inside Movies" in warn_tv
 
+    # A movie with a standard extras folder (Featurettes) is not flagged as a TV show
+    die_hard = movies / "action" / "Die Hard (1988)"
+    (die_hard / "Featurettes").mkdir(parents=True)
+    (die_hard / "Die.Hard.1988.1080p.mkv").write_text("x", encoding="utf-8")
+    (die_hard / "Featurettes" / "making-of.mkv").write_text("x", encoding="utf-8")
+    warn_extras = _detect_misplaced_warning(
+        str(die_hard), "/movies/action/Die Hard (1988)", "Movies", "radarr", inst_radarr, None
+    )
+    assert "TV show inside Movies" not in warn_extras
+
     # Western cartoon (Ben 10) inside /tv/anime triggers category mismatch warning
     inst_sonarr = InstanceConfig(
         name="sonarr", type="sonarr", url="http://localhost:8989", api_key="k",
@@ -784,3 +794,153 @@ def test_arr_file_health_and_plex_index_matching() -> None:
 
 
 
+
+
+def test_transient_lookup_failure_does_not_abort_scan(tmp_path: Path, monkeypatch: Any) -> None:
+    import requests
+
+    from app import arr_client
+
+    tv = tmp_path / "tv"
+    _touch(tv / "Anime" / "Attack on Titan" / "Season 01" / "S01E01.mkv")
+    _touch(tv / "Drama" / "Chernobyl" / "Chernobyl.S01E01.mkv")
+
+    monkeypatch.setattr(arr_client.time, "sleep", lambda _s: None)
+    real_request = requests.Session.request
+    calls: dict[str, int] = {}
+
+    def flaky_request(self: Any, method: str, url: str, **kwargs: Any) -> Any:
+        term = (kwargs.get("params") or {}).get("term", "")
+        if term:
+            calls[term] = calls.get(term, 0) + 1
+            if term == "Attack on Titan":
+                raise requests.ReadTimeout("read timed out")
+            if term == "Chernobyl" and calls[term] == 1:
+                raise requests.ConnectionError("connection reset")
+        return real_request(self, method, url, **kwargs)
+
+    mock = MockArrServer("sonarr")
+    try:
+        mock.root_folders.append({"id": 1, "path": "/tv"})
+        mock.lookup_map["Chernobyl"] = [{"title": "Chernobyl", "year": 2019, "tvdbId": 360893}]
+        monkeypatch.setattr(requests.Session, "request", flaky_request)
+        inst = InstanceConfig(
+            name="sonarr",
+            type="sonarr",
+            url=mock.url,
+            api_key="test-key",
+            scan_path=str(tv),
+            arr_path="/tv",
+            quality_profile="HD-1080p",
+        )
+        summary = sync_instance(inst, dry_run=False)
+        assert calls["Attack on Titan"] == 4
+        assert calls["Chernobyl"] == 2
+        assert len(summary.errors) == 1 and "Attack on Titan" in summary.errors[0]
+        assert [s["title"] for s in mock.series] == ["Chernobyl"]
+    finally:
+        mock.close()
+
+
+def test_pick_best_match_handles_accents_year_suffix_and_subtitles() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Pokemon Origins",
+        [
+            {"title": "Pokémon: Origins", "year": 2013, "tvdbId": 273616},
+            {"title": "Pokémon Evolutions", "year": 2021, "tvdbId": 409490},
+        ],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 273616 and conf == "title_only"
+
+    match, conf, _ = _pick_best_match(
+        "Urusei Yatsura (2022)",
+        [
+            {"title": "Urusei Yatsura (2022)", "year": 2022, "tvdbId": 414096},
+            {"title": "Killer Women (2022)", "year": 2022, "tvdbId": 426739},
+        ],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 414096 and conf == "title_year"
+
+    match, conf, reason = _pick_best_match(
+        "Digimon Adventure (1999)",
+        [
+            {"title": "Digimon Adventure: (2020)", "year": 2020, "tvdbId": 376003},
+            {"title": "Digimon: Digital Monsters", "year": 1999, "tvdbId": 72241},
+        ],
+        "sonarr",
+    )
+    assert match is None and "Year mismatch" in (reason or "")
+
+    for folder, wanted in (("Higehiro", 390306), ("Infinite Stratos", 219131)):
+        match, conf, _ = _pick_best_match(
+            folder,
+            [
+                {"title": "Higehiro: After Being Rejected, I Shaved and Took in a High School Runaway", "year": 2021, "tvdbId": 390306},
+                {"title": "IS: Infinite Stratos", "year": 2011, "tvdbId": 219131},
+                {"title": "Infinite Ryvius", "year": 1999, "tvdbId": 72393},
+            ],
+            "sonarr",
+        )
+        assert match is not None and match["tvdbId"] == wanted and conf == "title_only"
+
+    match, _, _ = _pick_best_match(
+        "Lilo and Stitch",
+        [{"title": "Lilo & Stitch", "year": 2002, "tvdbId": 1}, {"title": "Stitch!", "year": 2008, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 1
+
+
+def test_curly_apostrophe_matches_straight_apostrophe() -> None:
+    from app.sync import _normalize_title
+
+    assert _normalize_title("Don\u2019t Look Up") == _normalize_title("Don't Look Up")
+    assert _normalize_title("Pok\u00e9mon") == "pokemon"
+
+
+def test_exact_year_preferred_over_adjacent_year() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Show (2022)",
+        [{"title": "Show (2021)", "year": 2021, "tvdbId": 1}, {"title": "Show (2022)", "year": 2022, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 2 and conf == "title_year"
+
+
+def test_year_confirmed_subtitle_match_is_title_year() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Infinite Stratos (2011)",
+        [{"title": "IS: Infinite Stratos", "year": 2011, "tvdbId": 219131}, {"title": "Infinite Ryvius", "year": 1999, "tvdbId": 72393}],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 219131 and conf == "title_year"
+
+
+def test_adjacent_year_subtitle_match_stays_title_only() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Infinite Stratos (2012)",
+        [{"title": "IS: Infinite Stratos", "year": 2011, "tvdbId": 219131}, {"title": "Infinite Ryvius", "year": 1999, "tvdbId": 72393}],
+        "sonarr",
+    )
+    assert match is not None and conf == "title_only"
+
+
+def test_subtitle_match_ignores_trivial_folder_titles() -> None:
+    from app.sync import _pick_best_match
+
+    match, _, _ = _pick_best_match(
+        "\u0421\u0435\u0437\u043e\u043d 1",
+        [{"title": "Until the Break 0:1", "year": 2013, "tvdbId": 277487}, {"title": "Other", "year": 2010, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is None

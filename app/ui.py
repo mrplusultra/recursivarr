@@ -1230,7 +1230,7 @@ UI_HTML = """<!DOCTYPE html>
     let activeArrFilter = 'all';
     let activeLibraryFilter = 'all';
     let selectedMap = {}; // { instanceName: Set(arr_path) }
-    let seenPathsMap = {}; // { instanceName: Set(arr_path) } for incremental streaming auto-select
+    let seenPathsMap = {}; // { instanceName: Map(arr_path -> last match_confidence) } for incremental streaming auto-select
     let browseTargetInput = null;
     let browseCurrentPath = '/';
     let browseParentPath = null;
@@ -1289,15 +1289,19 @@ UI_HTML = """<!DOCTYPE html>
       // Auto-select newly arriving high-confidence would_import items; leave title_only unchecked and respect manual unchecks
       for (const r of results) {
         if (!selectedMap[r.instance]) selectedMap[r.instance] = new Set();
-        if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Set();
+        if (!seenPathsMap[r.instance]) seenPathsMap[r.instance] = new Map();
         for (const it of (r.items || [])) {
-          if (!seenPathsMap[r.instance].has(it.arr_path)) {
-            seenPathsMap[r.instance].add(it.arr_path);
+          const conf = it.match_confidence || '';
+          if (seenPathsMap[r.instance].get(it.arr_path) !== conf) {
+            seenPathsMap[r.instance].set(it.arr_path, conf);
             if (it.status === 'would_import' && it.match_confidence !== 'title_only') {
               selectedMap[r.instance].add(it.arr_path);
+            } else {
+              selectedMap[r.instance].delete(it.arr_path);
             }
           }
         }
+        if (latestStatus && latestStatus.scanning) continue;
         const valid = new Set((r.items || []).filter(i => i.status === 'would_import').map(i => i.arr_path));
         for (const p of [...selectedMap[r.instance]]) {
           if (!valid.has(p)) selectedMap[r.instance].delete(p);
@@ -1497,7 +1501,7 @@ UI_HTML = """<!DOCTYPE html>
         if (anyScrolled) return;
       }
       const sig = JSON.stringify([
-        activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy,
+        activeArrFilter, activeLibraryFilter, statusFilter, searchQ, sortBy, latestStatus ? latestStatus.last_run_at : '',
         results.map(r => {
           const items = r.items || [];
           const last = items.length ? items[items.length - 1] : null;
@@ -1590,7 +1594,7 @@ UI_HTML = """<!DOCTYPE html>
               ${(r.scan_paths || []).map(p => `<span class="chip">${esc(p)}</span>`).join('')}
             </div>
             ${(r.errors || []).length ? (() => {
-              const cfgInst = ((latestStatus && latestStatus.instances) || []).find(i => i.name === r.instance);
+              const cfgInst = ((latestStatus && latestStatus.instance_configs) || []).find(i => i.name === r.instance);
               const errUrl = cfgInst && cfgInst.url ? cfgInst.url.replace(/\\/+$/, '') + '/settings/mediamanagement' : '';
               return `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div>${r.errors.map(esc).join('<br/>')}</div>
@@ -1877,7 +1881,7 @@ UI_HTML = """<!DOCTYPE html>
     async function saveEditConnection() {
       const fb = document.getElementById('edit-conn-feedback');
       const name = document.getElementById('edit-conn-name').value;
-      const existing = ((latestStatus && latestStatus.configured_instances) || []).find(c => c.name === name);
+      const existing = ((latestStatus && latestStatus.instance_configs) || []).find(c => c.name === name);
       const paths = existing ? (existing.paths || []) : [];
       const payload = {
         name,
@@ -1890,6 +1894,9 @@ UI_HTML = """<!DOCTYPE html>
         auto_tag_from_folders: document.getElementById('edit-conn-auto-tag').checked,
         tag_file_name: document.getElementById('edit-conn-tag-file').value.trim(),
         tags: document.getElementById('edit-conn-tags').value.trim(),
+        ensure_base_root: existing ? existing.ensure_base_root : true,
+        monitored: existing ? existing.monitored : true,
+        search_on_add: existing ? existing.search_on_add : false,
         scan_now: true,
       };
       const resp = await fetch('/api/instances', {
@@ -2387,7 +2394,7 @@ UI_HTML = """<!DOCTYPE html>
       if (psb) psb.style.display = plexSrvs.length ? '' : 'none';
       const prb = document.getElementById('plex-refresh-btn');
       if (prb) prb.style.display = plexSrvs.length ? '' : 'none';
-      renderPlexServers(plexSrvs, status.instances || []);
+      renderPlexServers(plexSrvs, status.instance_configs || []);
 
       if (!settingsInitialized) {
         settingsInitialized = true;
@@ -3370,7 +3377,7 @@ UI_HTML = """<!DOCTYPE html>
     }
 
     function buildLiveVerificationSummary() {
-      const configs = (latestStatus && latestStatus.instances) || [];
+      const configs = (latestStatus && latestStatus.instance_configs) || [];
       const lines = [];
       const warnings = [];
       for (const inst of configs) {
@@ -3422,7 +3429,6 @@ UI_HTML = """<!DOCTYPE html>
           return;
         }
       }
-      selectedMap = {};
       const url = libraryName ? ('/scan?library=' + encodeURIComponent(libraryName)) : '/scan';
       await fetch(url, {method: 'POST'});
       startPolling();
@@ -3937,7 +3943,7 @@ UI_HTML = """<!DOCTYPE html>
       const allErrors = results.flatMap(r => (r.errors || []).map(e => `[${r.instance}] ${e}`));
       const totalMedia = results.reduce((a, r) => a + (r.discovered_media || 0), 0);
       const totalReady = results.reduce((a, r) => a + (r.imported_media || []).length, 0);
-      const totalInArr = results.reduce((a, r) => a + (r.already_in_arr || []).length, 0);
+      const totalInArr = results.reduce((a, r) => a + (r.already_in_arr_count ?? (r.already_in_arr || []).length), 0);
       if (allErrors.length) {
         el.innerHTML = `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
           <div><strong>Scan reported ${allErrors.length} error(s):</strong> ${esc(allErrors[0])}${allErrors.length > 1 ? ` (+${allErrors.length - 1} more)` : ''}</div>

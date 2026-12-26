@@ -60,13 +60,27 @@ class ArrClient:
         retry_statuses = {429, 502, 503, 504}
         resp = None
         for attempt in range(4):
-            resp = self.session.request(
-                method=method,
-                url=url,
-                params=params,
-                json=json_body,
-                timeout=self.timeout,
-            )
+            try:
+                resp = self.session.request(
+                    method=method,
+                    url=url,
+                    params=params,
+                    json=json_body,
+                    timeout=self.timeout,
+                )
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                if method.upper() != "GET" or attempt == 3:
+                    raise
+                delay = min(1.0 * (2 ** attempt), 6.0)
+                logger.warning(
+                    "%s from %s (attempt %d/4) — retrying in %.1fs",
+                    type(exc).__name__,
+                    url,
+                    attempt + 1,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
             if resp.status_code not in retry_statuses or attempt == 3:
                 break
             delay = min(1.0 * (2 ** attempt), 6.0)
