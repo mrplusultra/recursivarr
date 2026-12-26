@@ -118,6 +118,7 @@ def test_season_folders_with_titles_are_series_subfolders() -> None:
         "Season 2 - The Entry",
         "S01 (Blue Dragon Uncut)",
         "S02",
+        "\u0421\u0435\u0437\u043e\u043d 1",
     ):
         assert is_series_subfolder(name), name
     for name in ("Seasons", "Season of the Witch", "Bleach", "S01 Something Else", "Sons of Anarchy"):

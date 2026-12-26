@@ -933,3 +933,14 @@ def test_adjacent_year_subtitle_match_stays_title_only() -> None:
         "sonarr",
     )
     assert match is not None and conf == "title_only"
+
+
+def test_subtitle_match_ignores_trivial_folder_titles() -> None:
+    from app.sync import _pick_best_match
+
+    match, _, _ = _pick_best_match(
+        "\u0421\u0435\u0437\u043e\u043d 1",
+        [{"title": "Until the Break 0:1", "year": 2013, "tvdbId": 277487}, {"title": "Other", "year": 2010, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is None

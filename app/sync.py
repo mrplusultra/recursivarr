@@ -463,7 +463,7 @@ def _pick_best_match(
         return None, "", f"Multiple shows/movies share this title ({years or len(exact_matches)}) — pick the right one"
 
     # Folder named after one side of a "Main: Subtitle" lookup title, e.g. "Higehiro" or "Infinite Stratos"
-    if target_title:
+    if len(target_title.replace(" ", "")) >= 3 and any(c.isalpha() for c in target_title):
         part_matches = [
             item
             for item in results

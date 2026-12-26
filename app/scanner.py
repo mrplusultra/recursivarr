@@ -52,7 +52,7 @@ SERIES_EXTRA_SUBFOLDERS: frozenset[str] = MOVIE_SUBFOLDERS | frozenset(
 )
 
 SEASON_FOLDER_RE = re.compile(
-    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison)\s*0*\d+(?:(?:\s*[-–:(]|\s+)[^/]*)?"
+    r"^(?:\d{1,2}\s*[.\-)]\s*)?(?:(?:season|staffel|temporada|saison|сезон)\s*0*\d+(?:(?:\s*[-–:(]|\s+)[^/]*)?"
     r"|s0*\d{1,3}(?:\s*[-–:(][^/]*)?)$",
     re.IGNORECASE,
 )
