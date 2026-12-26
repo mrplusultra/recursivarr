@@ -143,5 +143,6 @@ def test_season_folders_prefixed_with_show_name_roll_up(tmp_path: Path) -> None:
 
     assert not is_show_season_folder("I Am Weasel Season Finale", "I Am Weasel")
     assert not is_show_season_folder("Season 1", "TV")
+    assert is_show_season_folder("Doctor Who (2005) Season 1 1080p", "Doctor Who")
     assert not is_show_season_folder("Dragon Ball Z Season 1", "Dragon Ball")
     assert not is_show_season_folder("Star Wars The Clone Wars S01 1080p", "Star Wars")
