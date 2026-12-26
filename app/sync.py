@@ -432,6 +432,7 @@ def _pick_best_match(
 
     target_title, target_year = _parse_folder_title_year(folder_name)
     exact_matches: list[dict[str, Any]] = []
+    year_matches: list[dict[str, Any]] = []
     year_mismatches: list[dict[str, Any]] = []
 
     for item in results:
@@ -440,10 +441,15 @@ def _pick_best_match(
         if item_title == target_title:
             if target_year is not None:
                 if _year_compatible(target_year, item_year):
-                    return item, "title_year", None
-                year_mismatches.append(item)
+                    year_matches.append(item)
+                else:
+                    year_mismatches.append(item)
             else:
                 exact_matches.append(item)
+
+    if year_matches:
+        exact_year = [m for m in year_matches if str(m.get("year")) == str(target_year)]
+        return (exact_year or year_matches)[0], "title_year", None
 
     if target_year is not None and year_mismatches:
         years = ", ".join(str(m.get("year")) for m in year_mismatches if m.get("year"))

@@ -900,3 +900,14 @@ def test_curly_apostrophe_matches_straight_apostrophe() -> None:
 
     assert _normalize_title("Don\u2019t Look Up") == _normalize_title("Don't Look Up")
     assert _normalize_title("Pok\u00e9mon") == "pokemon"
+
+
+def test_exact_year_preferred_over_adjacent_year() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Show (2022)",
+        [{"title": "Show (2021)", "year": 2021, "tvdbId": 1}, {"title": "Show (2022)", "year": 2022, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 2 and conf == "title_year"
