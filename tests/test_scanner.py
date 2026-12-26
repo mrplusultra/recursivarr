@@ -123,3 +123,23 @@ def test_season_folders_with_titles_are_series_subfolders() -> None:
         assert is_series_subfolder(name), name
     for name in ("Seasons", "Season of the Witch", "Bleach", "S01 Something Else", "Sons of Anarchy"):
         assert not is_series_subfolder(name), name
+
+
+def test_season_folders_prefixed_with_show_name_roll_up(tmp_path: Path) -> None:
+    from app.scanner import is_show_season_folder
+
+    tv = tmp_path / "tv"
+    _touch(tv / "cartoons" / "I Am Weasel" / "I Am Weasel - Season 1" / "ep1.mkv")
+    _touch(tv / "cartoons" / "I Am Weasel" / "I Am Weasel - Season 2" / "ep1.mkv")
+    _touch(
+        tv / "cartoons" / "Shaggy and Scooby-Doo Get a Clue"
+        / "Shaggy and Scooby-Doo Get a Clue Season 1 S01 1080p AMZN WEB-DL" / "ep.mkv"
+    )
+    _touch(tv / "cartoons" / "Lone Show Season 1 S01 1080p" / "ep.mkv")
+
+    result = scan_library(str(tv), arr_type="sonarr")
+    found = {Path(p).name for paths in result.media_folders.values() for p in paths}
+    assert found == {"I Am Weasel", "Shaggy and Scooby-Doo Get a Clue", "Lone Show Season 1 S01 1080p"}
+
+    assert not is_show_season_folder("I Am Weasel Season Finale", "I Am Weasel")
+    assert not is_show_season_folder("Season 1", "TV")

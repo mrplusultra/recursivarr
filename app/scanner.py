@@ -56,6 +56,7 @@ SEASON_FOLDER_RE = re.compile(
     r"|s0*\d{1,3}(?:\s*[-–:(][^/]*)?)$",
     re.IGNORECASE,
 )
+EMBEDDED_SEASON_RE = re.compile(r"\b(?:(?:season|staffel|temporada|saison|сезон)\s*0*\d+|s\d{1,3})\b", re.IGNORECASE)
 NUMBERED_ARC_DIR_RE = re.compile(r"^\d{1,2}\s*[.\-)]\s+\S+")
 EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
@@ -93,6 +94,13 @@ def is_series_subfolder(dirname: str) -> bool:
     return bool(SEASON_FOLDER_RE.match(cleaned))
 
 
+def is_show_season_folder(dirname: str, show_name: str) -> bool:
+    """'I Am Weasel - Season 1' or 'Show Season 2 S02 1080p WEB' inside the 'I Am Weasel' / 'Show' folder."""
+    show = re.sub(r"[^a-z0-9]+", " ", show_name.lower()).strip()
+    name = re.sub(r"[^a-z0-9]+", " ", dirname.lower()).strip()
+    return len(show) >= 3 and name.startswith(show + " ") and bool(EMBEDDED_SEASON_RE.search(dirname))
+
+
 def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> Path:
     """Walk upward from the directory holding video files past extras/season/release folders."""
     current = file_dir
@@ -104,7 +112,7 @@ def _resolve_media_folder(file_dir: Path, base_dir: Path, arr_type: ArrType) -> 
     if arr_type == "sonarr":
         probe = current
         while probe != base_dir and probe.parent != probe:
-            if is_series_subfolder(probe.name):
+            if is_series_subfolder(probe.name) or is_show_season_folder(probe.name, probe.parent.name):
                 current = probe.parent
             probe = probe.parent
         # Also collapse an episode-release subfolder directly inside a show folder
