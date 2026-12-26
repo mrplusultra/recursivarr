@@ -2,25 +2,24 @@
 <Container version="2">
   <Name>recursivarr</Name>
   <Repository>ghcr.io/mrplusultra/recursivarr:latest</Repository>
-  <Registry>https://ghcr.io/mrplusultra/recursivarr</Registry>
+  <Registry>https://github.com/mrplusultra/recursivarr/pkgs/container/recursivarr</Registry>
   <Network>bridge</Network>
-  <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/mrplusultra/recursivarr/issues</Support>
   <Project>https://github.com/mrplusultra/recursivarr</Project>
   <Overview>Recursivarr recursively scans deeply nested media libraries (movies and TV shows at any subfolder depth) and imports them directly into Radarr and Sonarr without creating extra root folders. Configure connections via the Web UI (port 8787) or environment variables.</Overview>
-  <Category>MediaApp:Video MediaApp:Other Tools:</Category>
+  <Category>MediaApp:Video Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8787]/</WebUI>
-  <TemplateURL/>
+  <TemplateURL>https://raw.githubusercontent.com/mrplusultra/recursivarr/main/unraid/recursivarr.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/mrplusultra/recursivarr/main/assets/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
-  <CPUset/>
-  <DateInstalled/>
   <DonateText/>
   <DonateLink/>
-  <Requires/>
+  <Requires>Radarr and/or Sonarr</Requires>
+  <Licence>MIT</Licence>
+  <ExtraSearchTerms>radarr sonarr import recursive nested folders library</ExtraSearchTerms>
   <Config Name="WebUI" Target="8787" Default="8787" Mode="tcp" Description="Port for the Recursivarr Web UI and API" Type="Port" Display="always" Required="true" Mask="false">8787</Config>
   <Config Name="Appdata Config" Target="/config" Default="/mnt/user/appdata/recursivarr" Mode="rw" Description="Stores config.yml when adding/editing Radarr &amp; Sonarr connections in the Web UI" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/recursivarr</Config>
   <Config Name="Path: /movies" Target="/movies" Default="/mnt/user/data/media/movies/" Mode="ro" Description="Location of Movie library on disk (Read Only — matches Radarr's /movies mapping)" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/data/media/movies/</Config>
