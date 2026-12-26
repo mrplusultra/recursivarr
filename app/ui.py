@@ -3943,7 +3943,7 @@ UI_HTML = """<!DOCTYPE html>
       const allErrors = results.flatMap(r => (r.errors || []).map(e => `[${r.instance}] ${e}`));
       const totalMedia = results.reduce((a, r) => a + (r.discovered_media || 0), 0);
       const totalReady = results.reduce((a, r) => a + (r.imported_media || []).length, 0);
-      const totalInArr = results.reduce((a, r) => a + (r.already_in_arr || []).length, 0);
+      const totalInArr = results.reduce((a, r) => a + (r.already_in_arr_count ?? (r.already_in_arr || []).length), 0);
       if (allErrors.length) {
         el.innerHTML = `<div class="notice err" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
           <div><strong>Scan reported ${allErrors.length} error(s):</strong> ${esc(allErrors[0])}${allErrors.length > 1 ? ` (+${allErrors.length - 1} more)` : ''}</div>
