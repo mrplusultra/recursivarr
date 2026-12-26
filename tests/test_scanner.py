@@ -107,3 +107,18 @@ def test_numbered_seasons_and_multi_arc_shows(tmp_path: Path) -> None:
     assert result.media_folders[str((tv / "Anime").resolve())] == [
         str((tv / "Anime" / "Monogatari Series").resolve())
     ]
+
+
+def test_season_folders_with_titles_are_series_subfolders() -> None:
+    from app.scanner import is_series_subfolder
+
+    for name in (
+        "Season 01",
+        "Season 01 The Substitute Soul Reaper",
+        "Season 2 - The Entry",
+        "S01 (Blue Dragon Uncut)",
+        "S02",
+    ):
+        assert is_series_subfolder(name), name
+    for name in ("Seasons", "Season of the Witch", "Bleach", "S01 Something Else", "Sons of Anarchy"):
+        assert not is_series_subfolder(name), name

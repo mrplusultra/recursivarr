@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 YEAR_RE = re.compile(r"(?:\((\d{4})\)|\b((?:19|20)\d{2})\b)")
 NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+TRAILING_YEAR_RE = re.compile(r"\s*\((?:19|20)\d{2}\)\s*$")
 TAG_ID_RE = re.compile(r"[\[{]\s*(tmdb|tvdb|imdb|tv)[-_:]?\s*(tt\d+|\d+)\s*[\]}]", re.IGNORECASE)
 STACKED_PART_RE = re.compile(r"[\s._-]+(?:cd|disc|disk|dvd|part|pt)[\s._-]*\d+$", re.IGNORECASE)
 RELEASE_NOISE_RE = re.compile(
@@ -70,7 +72,13 @@ class SyncSummary:
 
 
 def _normalize_title(text: str) -> str:
-    return NON_ALNUM_RE.sub(" ", text.lower()).strip()
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return NON_ALNUM_RE.sub(" ", text.lower().replace("&", " and ")).strip()
+
+
+def _candidate_title(item: dict[str, Any]) -> str:
+    """Lookup titles like 'Urusei Yatsura (2022)' carry the year; compare on the bare title."""
+    return TRAILING_YEAR_RE.sub("", item.get("title", "") or "")
 
 
 def _extract_id_lookup_term(folder_name: str, arr_type: str) -> str | None:
@@ -427,7 +435,7 @@ def _pick_best_match(
     year_mismatches: list[dict[str, Any]] = []
 
     for item in results:
-        item_title = _normalize_title(item.get("title", ""))
+        item_title = _normalize_title(_candidate_title(item))
         item_year = item.get("year")
         if item_title == target_title:
             if target_year is not None:
@@ -448,9 +456,20 @@ def _pick_best_match(
         years = ", ".join(str(m.get("year")) for m in exact_matches[:4] if m.get("year"))
         return None, "", f"Multiple shows/movies share this title ({years or len(exact_matches)}) — pick the right one"
 
+    # Folder named after one side of a "Main: Subtitle" lookup title, e.g. "Higehiro" or "Infinite Stratos"
+    if target_title:
+        part_matches = [
+            item
+            for item in results
+            if _year_compatible(target_year, item.get("year"))
+            and target_title in {_normalize_title(p) for p in _candidate_title(item).split(":")}
+        ]
+        if len(part_matches) == 1:
+            return part_matches[0], "title_only", None
+
     if len(results) == 1:
         only = results[0]
-        only_title = _normalize_title(only.get("title", ""))
+        only_title = _normalize_title(_candidate_title(only))
         only_year = only.get("year")
         if not _year_compatible(target_year, only_year):
             return None, "", f"Year mismatch: folder has {target_year}, candidate is {only_year}"

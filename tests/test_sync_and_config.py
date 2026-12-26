@@ -840,3 +840,56 @@ def test_transient_lookup_failure_does_not_abort_scan(tmp_path: Path, monkeypatc
         assert [s["title"] for s in mock.series] == ["Chernobyl"]
     finally:
         mock.close()
+
+
+def test_pick_best_match_handles_accents_year_suffix_and_subtitles() -> None:
+    from app.sync import _pick_best_match
+
+    match, conf, _ = _pick_best_match(
+        "Pokemon Origins",
+        [
+            {"title": "Pokémon: Origins", "year": 2013, "tvdbId": 273616},
+            {"title": "Pokémon Evolutions", "year": 2021, "tvdbId": 409490},
+        ],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 273616 and conf == "title_only"
+
+    match, conf, _ = _pick_best_match(
+        "Urusei Yatsura (2022)",
+        [
+            {"title": "Urusei Yatsura (2022)", "year": 2022, "tvdbId": 414096},
+            {"title": "Killer Women (2022)", "year": 2022, "tvdbId": 426739},
+        ],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 414096 and conf == "title_year"
+
+    match, conf, reason = _pick_best_match(
+        "Digimon Adventure (1999)",
+        [
+            {"title": "Digimon Adventure: (2020)", "year": 2020, "tvdbId": 376003},
+            {"title": "Digimon: Digital Monsters", "year": 1999, "tvdbId": 72241},
+        ],
+        "sonarr",
+    )
+    assert match is None and "Year mismatch" in (reason or "")
+
+    for folder, wanted in (("Higehiro", 390306), ("Infinite Stratos", 219131)):
+        match, conf, _ = _pick_best_match(
+            folder,
+            [
+                {"title": "Higehiro: After Being Rejected, I Shaved and Took in a High School Runaway", "year": 2021, "tvdbId": 390306},
+                {"title": "IS: Infinite Stratos", "year": 2011, "tvdbId": 219131},
+                {"title": "Infinite Ryvius", "year": 1999, "tvdbId": 72393},
+            ],
+            "sonarr",
+        )
+        assert match is not None and match["tvdbId"] == wanted and conf == "title_only"
+
+    match, _, _ = _pick_best_match(
+        "Lilo and Stitch",
+        [{"title": "Lilo & Stitch", "year": 2002, "tvdbId": 1}, {"title": "Stitch!", "year": 2008, "tvdbId": 2}],
+        "sonarr",
+    )
+    assert match is not None and match["tvdbId"] == 1
