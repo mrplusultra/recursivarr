@@ -70,7 +70,7 @@ EMBEDDED_SEASON_RE = re.compile(r"\b(?:(?:season|staffel|temporada|saison|stagio
 NUMBERED_ARC_DIR_RE = re.compile(r"^\d{1,2}\s*[.\-)]\s+\S+")
 EPISODE_RELEASE_RE = re.compile(r"\bS\d{1,2}E\d{1,3}\b", re.IGNORECASE)
 
-SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$|^sample[._\-\s])", re.IGNORECASE)
+SAMPLE_STEM_RE = re.compile(r"(?:^sample$|[._\-\s]sample$|^sample-)", re.IGNORECASE)
 SERIES_EXTRA_DIR_RE = re.compile(r"^(?:specials?\s*\(.*\)|vol(?:ume)?\.?\s*\d{1,2})$", re.IGNORECASE)
 
 

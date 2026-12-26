@@ -154,6 +154,7 @@ def test_sample_prefix_and_extra_folders() -> None:
     assert is_sample_file("sample-forrest.gump.1994.1080p.mkv")
     assert is_sample_file("Movie.2014.sample.mkv")
     assert not is_sample_file("Samples.of.Life.2010.mkv")
+    assert not is_sample_file("Sample.This.2012.1080p.mkv")
     for name in ("Special Features", "SPs", "NC", "OPED", "Previews", "Specials (1998-2003)", "Vol 3", "Stagione 1"):
         assert is_series_subfolder(name), name
     assert not is_series_subfolder("Kill Bill Vol 1")
